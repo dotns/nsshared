@@ -2,11 +2,11 @@
 
 Status : Accepted
 Date   : 2026-10-02
-Sunset : none; revisit if ns-shared is published to a registry
+Sunset : none; revisit if nsshared is published to a registry
 
 ## Context
 
-ns-shared was consumed only by nsgw, through `../ns-shared` path dependencies
+nsshared was consumed only by nsgw, through `../ns-shared` path dependencies
 and a commit pinned in nsgw's `[workspace.metadata.release] ns-shared-rev`,
 with CI checking out the sibling repository separately. ns kept diverged
 copies of the same crates. The workspace is rebuilt on `next` around the
