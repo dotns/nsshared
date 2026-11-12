@@ -7,11 +7,11 @@
 
 ## Context
 
-Relays report their build to NSD as a JSON body whose structure is written twice, in NSD and in relayd, kept in step only by a relayd test against a 1024-byte limit. The health view also needs the relay's start time, advertised name, carriers, region member id, served certificate expiry and admission and deployment modes.
+Relays report their build to NSD as a JSON body whose structure is written twice, in NSD and in relayd, kept in step only by a relayd test against a 1024-byte limit. The health view also needs the relay's start time, advertised name, enabled capabilities, region member id, served certificate expiry and admission and deployment modes.
 
 ## Proposal
 
-Add `ComponentReport` with the existing fields and the new optional ones, strict JSON decoding (`from_json`), validation (commit, version, build capabilities, canonical relay id, ordered carriers) and closed enums for carriers and modes. Derive the longest valid encoding from the bounds and use its next power of two (4096) as the body limit. Release as 0.14.0.
+Add `ComponentReport` with the existing fields and the new optional ones, strict JSON decoding (`from_json`), validation (commit, version, build capabilities, canonical relay id, ordered enabled capabilities) and closed enums for capabilities and modes. Derive the longest valid encoding from the bounds and use its next power of two (4096) as the body limit. Release as 0.14.0.
 
 ## Risks
 

@@ -61,7 +61,7 @@ pub use reports::{
     NodeHeartbeatResponse, NodeLivenessOperation, NodeLivenessRefusal, NodeLivenessRefusalCode,
     NodeLivenessRefusalReason, NodePostureRequest, NodePostureResponse, NodePostureSnapshot,
     NodeReportContext, NodeReportError, NodeRuntimeFence, PAIR_TRANSPORT_FALLBACK_FEATURE,
-    PairTransportSnapshot, PairTransportUnhealthy, RelayAdmissionMode, RelayCarrier,
+    PairTransportSnapshot, PairTransportUnhealthy, RelayAdmissionMode, RelayCapability,
     RelayDeploymentMode, is_feature_token,
 };
 pub use route_command::{
