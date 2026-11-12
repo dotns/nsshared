@@ -11,7 +11,7 @@ fn minimal() -> ComponentReport {
         features: None,
         started_at_ms: None,
         advertised_name: None,
-        carriers: None,
+        enabled: None,
         region_member_id: None,
         tls_not_after_s: None,
         admission_mode: None,
@@ -26,7 +26,7 @@ fn full() -> ComponentReport {
         features: Some(vec!["relay.component_report.v2".into()]),
         started_at_ms: Some(1_699_999_000_000),
         advertised_name: Some("relay-1.example.net:443".into()),
-        carriers: Some(vec![RelayCarrier::Udp, RelayCarrier::Wss]),
+        enabled: Some(RelayCapability::ALL.to_vec()),
         region_member_id: Some(2),
         tls_not_after_s: Some(1_710_000_000),
         admission_mode: Some(RelayAdmissionMode::Participant),
@@ -49,7 +49,8 @@ fn component_report_round_trips_exact_json() {
             r#"{"git_sha":"0123456789abcdef0123456789abcdef01234567","sent_at_ms":1700000000000,"#,
             r#""version":"0.4.0-rc.7-g0123456","capability_version":5,"#,
             r#""features":["relay.component_report.v2"],"started_at_ms":1699999000000,"#,
-            r#""advertised_name":"relay-1.example.net:443","carriers":["udp","wss"],"#,
+            r#""advertised_name":"relay-1.example.net:443","#,
+            r#""enabled":["udp","wss","mailbox","registry"],"#,
             r#""region_member_id":2,"tls_not_after_s":1710000000,"#,
             r#""admission_mode":"participant","deployment_mode":"production"}"#
         )
@@ -75,7 +76,7 @@ fn component_report_accepts_reports_without_new_fields_and_nulls() {
     assert_eq!(old.capability_version, Some(3));
     assert_eq!(old.started_at_ms, None);
     let nulls = decode(&format!(
-        r#"{{"git_sha":"{SHA}","sent_at_ms":1,"version":null,"carriers":null,"region_member_id":null,"admission_mode":null}}"#
+        r#"{{"git_sha":"{SHA}","sent_at_ms":1,"version":null,"enabled":null,"region_member_id":null,"admission_mode":null}}"#
     ))
     .unwrap();
     assert_eq!(
@@ -95,8 +96,8 @@ fn component_report_refuses_bad_shapes() {
         format!(r#"{{"git_sha":"{SHA}","sent_at_ms":-1}}"#),
         format!(r#"{{"git_sha":"{SHA}","sent_at_ms":1,"sent_at_ms":2}}"#),
         format!(r#"["{SHA}",1]"#),
-        format!(r#"{{"git_sha":"{SHA}","sent_at_ms":1,"carriers":["quic"]}}"#),
-        format!(r#"{{"git_sha":"{SHA}","sent_at_ms":1,"carriers":["UDP"]}}"#),
+        format!(r#"{{"git_sha":"{SHA}","sent_at_ms":1,"enabled":["quic"]}}"#),
+        format!(r#"{{"git_sha":"{SHA}","sent_at_ms":1,"enabled":["UDP"]}}"#),
         format!(r#"{{"git_sha":"{SHA}","sent_at_ms":1,"region_member_id":256}}"#),
         format!(r#"{{"git_sha":"{SHA}","sent_at_ms":1,"admission_mode":"closed"}}"#),
         format!(r#"{{"git_sha":"{SHA}","sent_at_ms":1,"deployment_mode":"staging"}}"#),
@@ -157,15 +158,15 @@ fn component_report_refuses_values_outside_bounds() {
             ..full()
         },
         ComponentReport {
-            carriers: Some(vec![]),
+            enabled: Some(vec![]),
             ..full()
         },
         ComponentReport {
-            carriers: Some(vec![RelayCarrier::Wss, RelayCarrier::Udp]),
+            enabled: Some(vec![RelayCapability::Mailbox, RelayCapability::Udp]),
             ..full()
         },
         ComponentReport {
-            carriers: Some(vec![RelayCarrier::Udp, RelayCarrier::Udp]),
+            enabled: Some(vec![RelayCapability::Wss, RelayCapability::Wss]),
             ..full()
         },
     ];
@@ -193,7 +194,7 @@ fn component_report_refuses_values_outside_bounds() {
     );
     assert!(
         ComponentReport {
-            carriers: Some(vec![RelayCarrier::Wss]),
+            enabled: Some(vec![RelayCapability::Wss, RelayCapability::Registry]),
             ..full()
         }
         .validate()
@@ -221,7 +222,7 @@ fn longest() -> ComponentReport {
         features: Some(features),
         started_at_ms: Some(u64::MAX),
         advertised_name: Some(format!("{host}:65535")),
-        carriers: Some(vec![RelayCarrier::Udp, RelayCarrier::Wss]),
+        enabled: Some(RelayCapability::ALL.to_vec()),
         region_member_id: Some(u8::MAX),
         tls_not_after_s: Some(u64::MAX),
         admission_mode: Some(RelayAdmissionMode::Participant),

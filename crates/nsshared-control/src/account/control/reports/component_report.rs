@@ -17,14 +17,18 @@ pub const MAX_COMPONENT_REPORT_JSON_BYTES: usize = longest_json();
 /// Receiver body limit: [`MAX_COMPONENT_REPORT_JSON_BYTES`] rounded up to a power of two.
 pub const MAX_COMPONENT_REPORT_BYTES: usize = MAX_COMPONENT_REPORT_JSON_BYTES.next_power_of_two();
 
-/// A carrier the relay serves on its advertised name.
+/// A capability the relay started and advertises, in canonical order.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub enum RelayCarrier {
-    /// Datagrams on the advertised UDP port.
+pub enum RelayCapability {
+    /// Relay v2 datagrams on the advertised UDP port.
     Udp,
-    /// WebSocket over TLS on the advertised TCP port.
+    /// Relay v2 over WebSocket with TLS on the advertised TCP port.
     Wss,
+    /// The rendezvous mailbox.
+    Mailbox,
+    /// The rendezvous registry.
+    Registry,
 }
 
 /// The relay's configured admission provider.
@@ -51,13 +55,18 @@ pub enum RelayDeploymentMode {
     Production,
 }
 
-impl RelayCarrier {
-    /// The JSON text of the value.
+impl RelayCapability {
+    /// Every capability, in canonical order.
+    pub const ALL: [Self; 4] = [Self::Udp, Self::Wss, Self::Mailbox, Self::Registry];
+
+    /// The JSON text of the value, which is also its rendezvous capability token.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Udp => "udp",
             Self::Wss => "wss",
+            Self::Mailbox => "mailbox",
+            Self::Registry => "registry",
         }
     }
 }
@@ -111,9 +120,9 @@ pub struct ComponentReport {
     /// The canonical `host:port` relay identifier the relay serves and advertises.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub advertised_name: Option<String>,
-    /// Strictly ascending, non-empty carriers served on `advertised_name`.
+    /// Non-empty capabilities the relay started and advertises, in canonical order.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub carriers: Option<Vec<RelayCarrier>>,
+    pub enabled: Option<Vec<RelayCapability>>,
     /// Local member id within a relay region; absent for a standalone relay.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub region_member_id: Option<u8>,
@@ -154,7 +163,7 @@ impl ComponentReport {
     /// # Errors
     /// Refuses a commit that is not 40 lowercase hex digits, a version outside 1 to 128
     /// visible ASCII bytes, invalid build capabilities, a non-canonical relay identifier,
-    /// and empty, unsorted or repeated carriers.
+    /// and empty, unordered or repeated capabilities.
     pub fn validate(&self) -> Result<(), AccountError> {
         self.build_capabilities()?;
         require(
@@ -172,9 +181,9 @@ impl ComponentReport {
                     .as_deref()
                     .is_none_or(|name| RelayId::parse(name).is_ok())
                 && self
-                    .carriers
+                    .enabled
                     .as_deref()
-                    .is_none_or(|carriers| !carriers.is_empty() && ascending(carriers)),
+                    .is_none_or(|enabled| !enabled.is_empty() && ascending(enabled)),
         )
     }
 
@@ -226,6 +235,17 @@ const fn longest_text(texts: &[&str]) -> usize {
     longest
 }
 
+/// All capabilities, quoted and comma-separated inside brackets.
+const fn longest_capabilities() -> usize {
+    let mut total = 2 + RelayCapability::ALL.len() - 1;
+    let mut index = 0;
+    while index < RelayCapability::ALL.len() {
+        total += RelayCapability::ALL[index].as_str().len() + 2;
+        index += 1;
+    }
+    total
+}
+
 /// `"key":` plus the longest value of each field, joined by commas inside braces.
 /// Only the version can need escapes: visible ASCII escapes to at most two bytes.
 const fn longest_json() -> usize {
@@ -244,13 +264,7 @@ const fn longest_json() -> usize {
         ),
         field("started_at_ms", decimal_digits(u64::MAX)),
         field("advertised_name", MAX_RELAY_ID_BYTES + quoted),
-        field(
-            "carriers",
-            2 + RelayCarrier::Udp.as_str().len()
-                + RelayCarrier::Wss.as_str().len()
-                + 2 * quoted
-                + 1,
-        ),
+        field("enabled", longest_capabilities()),
         field("region_member_id", decimal_digits(u8::MAX as u64)),
         field("tls_not_after_s", decimal_digits(u64::MAX)),
         field(

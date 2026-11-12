@@ -946,7 +946,7 @@ accepts them as `null`.
 | `capability_version`, `features` | u32, strings | Both or neither; the `BuildCapabilities` bounds of [Gateway observations](#gateway-observations). |
 | `started_at_ms` | u64 | Process start, UTC Unix milliseconds. |
 | `advertised_name` | string | A canonical `RelayId` `host:port` of at most 255 bytes. |
-| `carriers` | strings | Non-empty, strictly ascending subset of `udp`, `wss`, served on `advertised_name`. |
+| `enabled` | strings | Non-empty subset of `udp`, `wss`, `mailbox`, `registry` in this order: the capabilities the relay started and advertises on `advertised_name`. |
 | `region_member_id` | u8 | Local member id within a relay region; absent for a standalone relay. |
 | `tls_not_after_s` | u64 | `notAfter` of the served WSS leaf certificate, UTC Unix seconds. |
 | `admission_mode` | string | `open`, `roster`, `snapshot` or `participant`. |
@@ -1384,7 +1384,7 @@ Code, in `crates/nsshared-control/src/account/control/` with public items at
 | `exchange.rs` | `MembershipScope`, `RegistrationRequest`, `RegistrationAcceptance`, `compare_registration_acceptance`, `AuthenticationRequest`, `RegistrationCondition`, `AuthenticationSourceScope`, `AuthenticationResponse`, `InformationRequest`, `InformationResponse`, `ExchangeError` |
 | `machine_token.rs` | `MachineClaims`, `TokenAudience`, `MachineTokenHeader`, `RsaJwk`, `JwkSet`, `QualifiedKeySet`, `KeySetOwner`, `StoredKeyPins`, `qualify_key_set`, `qualify_owned_key_set`, `machine_refresh_needed`, `TokenError` |
 | `reports.rs` | `ControlReportOperation`, `HeartbeatRequest`, `HeartbeatResponse`, `GatewayReport`, `GatewayCertificateObservation`, `GatewayReportResponse`, `MaterialStatusResponse` |
-| `reports/component_report.rs` | `ComponentReport`, `RelayCarrier`, `RelayAdmissionMode`, `RelayDeploymentMode`, `COMPONENT_GIT_SHA_BYTES`, `MAX_COMPONENT_VERSION_BYTES`, `MAX_COMPONENT_REPORT_JSON_BYTES`, `MAX_COMPONENT_REPORT_BYTES` |
+| `reports/component_report.rs` | `ComponentReport`, `RelayCapability`, `RelayAdmissionMode`, `RelayDeploymentMode`, `COMPONENT_GIT_SHA_BYTES`, `MAX_COMPONENT_VERSION_BYTES`, `MAX_COMPONENT_REPORT_JSON_BYTES`, `MAX_COMPONENT_REPORT_BYTES` |
 | `reports/node.rs` | `NodeRuntimeFence`, `NodeHeartbeatRequest`, `NodeHeartbeatResponse`, `NodeDisconnectRequest`, `NodeDisconnectResponse`, `NodeReportContext`, `NodeReportError` |
 | `signed_request.rs` | `SignedAccountRequest`, `SignedUrlScope` |
 | `route_command.rs` | `RouteCommand`, `RouteAction`, `RouteReceipt`, `RouteOutcome`, `RouteResponse`, `CommittedSelection`, `RouteDecision`, `decide_route_command`, `RouteError` |
