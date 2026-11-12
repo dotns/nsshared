@@ -73,7 +73,7 @@ pub struct AdmissionSnapshot {
 
 // Derived structs also accept positional sequences. Forward map access directly
 // so named-field validation sees every key, including duplicates.
-struct JsonObject<T>(T);
+pub(in crate::account) struct JsonObject<T>(pub(in crate::account) T);
 
 struct JsonObjectVisitor<T>(PhantomData<T>);
 

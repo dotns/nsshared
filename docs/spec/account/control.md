@@ -927,6 +927,39 @@ including status. A rejection receipt is not successful installation.
 realm/scope fields and requires installed. Authentication and actual effect are
 caller responsibilities.
 
+### Relay component report
+
+`ComponentReport` (0.14.0) is the JSON body a relay sends to NSD's component
+report endpoint under its own reporting credential. It is not a signed control
+report and is not carried in a control envelope. The values are observations:
+the receiver records and shows them and never changes behaviour based on them.
+
+The body is one JSON object; unknown, repeated and mistyped fields refuse, and so
+does any other JSON value. Encoding omits absent optional fields; decoding also
+accepts them as `null`.
+
+| Field | Type | Rule |
+| --- | --- | --- |
+| `git_sha` | string | Required; exactly 40 lowercase hex digits. |
+| `sent_at_ms` | u64 | Required; the sender's strictly increasing UTC Unix milliseconds. Freshness is the receiver's policy. |
+| `version` | string | 1 to 128 visible ASCII bytes. |
+| `capability_version`, `features` | u32, strings | Both or neither; the `BuildCapabilities` bounds of [Gateway observations](#gateway-observations). |
+| `started_at_ms` | u64 | Process start, UTC Unix milliseconds. |
+| `advertised_name` | string | A canonical `RelayId` `host:port` of at most 255 bytes. |
+| `carriers` | strings | Non-empty, strictly ascending subset of `udp`, `wss`, served on `advertised_name`. |
+| `region_member_id` | u8 | Local member id within a relay region; absent for a standalone relay. |
+| `tls_not_after_s` | u64 | `notAfter` of the served WSS leaf certificate, UTC Unix seconds. |
+| `admission_mode` | string | `open`, `roster`, `snapshot` or `participant`. |
+| `deployment_mode` | string | `qualification` or `production`. |
+
+`MAX_COMPONENT_REPORT_JSON_BYTES` is the longest compact encoding of a valid
+report, computed from these bounds (each field at its longest value, the version
+fully escaped); `MAX_COMPONENT_REPORT_BYTES` (4096) is that length rounded up to a
+power of two and is the receiver's body limit. `from_json` refuses larger input
+before parsing. All fields after `features` were added in 0.14.0 and are optional;
+a receiver built before 0.14.0 refuses them, so relays send them only after their
+receiver accepts them.
+
 ## Signed URL requests
 
 ### Signed account requests
@@ -1351,6 +1384,7 @@ Code, in `crates/nsshared-control/src/account/control/` with public items at
 | `exchange.rs` | `MembershipScope`, `RegistrationRequest`, `RegistrationAcceptance`, `compare_registration_acceptance`, `AuthenticationRequest`, `RegistrationCondition`, `AuthenticationSourceScope`, `AuthenticationResponse`, `InformationRequest`, `InformationResponse`, `ExchangeError` |
 | `machine_token.rs` | `MachineClaims`, `TokenAudience`, `MachineTokenHeader`, `RsaJwk`, `JwkSet`, `QualifiedKeySet`, `KeySetOwner`, `StoredKeyPins`, `qualify_key_set`, `qualify_owned_key_set`, `machine_refresh_needed`, `TokenError` |
 | `reports.rs` | `ControlReportOperation`, `HeartbeatRequest`, `HeartbeatResponse`, `GatewayReport`, `GatewayCertificateObservation`, `GatewayReportResponse`, `MaterialStatusResponse` |
+| `reports/component_report.rs` | `ComponentReport`, `RelayCarrier`, `RelayAdmissionMode`, `RelayDeploymentMode`, `COMPONENT_GIT_SHA_BYTES`, `MAX_COMPONENT_VERSION_BYTES`, `MAX_COMPONENT_REPORT_JSON_BYTES`, `MAX_COMPONENT_REPORT_BYTES` |
 | `reports/node.rs` | `NodeRuntimeFence`, `NodeHeartbeatRequest`, `NodeHeartbeatResponse`, `NodeDisconnectRequest`, `NodeDisconnectResponse`, `NodeReportContext`, `NodeReportError` |
 | `signed_request.rs` | `SignedAccountRequest`, `SignedUrlScope` |
 | `route_command.rs` | `RouteCommand`, `RouteAction`, `RouteReceipt`, `RouteOutcome`, `RouteResponse`, `CommittedSelection`, `RouteDecision`, `decide_route_command`, `RouteError` |
@@ -1373,6 +1407,7 @@ without using Rust output as producer input.
 | `account::control::bootstrap_origins` | (inline) | Invalid IDNA origin refusal |
 | `account::control::exchange` | `crates/nsshared-control/tests/vectors/account/control/exchange.vec` | Exchange tuples, registration acceptance comparison, signed source binding in responses, machine claims, audience, refresh, key selection and pin ownership |
 | `account::control::reports` | `crates/nsshared-control/tests/vectors/account/control/reports.vec`, `crates/nsshared-control/tests/vectors/account/edge/routing.vec` | Report tuples, receipts, kind 1 floor outcomes, usage and material correlation |
+| `account::control::reports::component_report` | (inline) | Exact JSON, optional and null fields, shape and bound refusals, the derived size limit |
 | `account::control::reports::node_liveness_refusal` | `crates/nsshared-control/tests/vectors/account/control/node-liveness-refusal.vec` | Signed refusal bytes, closed code/reason combinations, status/nonce/trust checks and complete request correlation |
 | `account::control::reports::node_liveness` | `crates/nsshared-control/tests/vectors/account/control/node-liveness.vec` | Independent Node request/response bytes, gateway separation, typed shape and trusted-context refusals, exact receipts |
 | `account::edge::auth` | `crates/nsshared-control/tests/vectors/account/edge/auth.vec` | Pending/current auth configuration dependency correlation and private configuration refusals used by material status |

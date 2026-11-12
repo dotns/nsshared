@@ -332,6 +332,8 @@ mod node_posture;
 
 mod fenced_gateway;
 
+mod component_report;
+
 #[test]
 fn gateway_report_schema_3_carries_build_capabilities() {
     let vectors = nsshared_testkit::vectors!("account/control/reports");
