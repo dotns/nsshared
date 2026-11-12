@@ -1,11 +1,13 @@
 //! Pure observations and authenticated report operation dispatch.
 mod build_capabilities;
+mod component_report;
 mod fenced_gateway;
 mod node;
 mod node_liveness_refusal;
 mod node_observations;
 mod node_posture;
 pub use build_capabilities::*;
+pub use component_report::*;
 pub use fenced_gateway::*;
 pub use node::*;
 pub use node_liveness_refusal::*;

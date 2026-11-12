@@ -1,3 +1,15 @@
+## 2026-11-12 15:00 [release]
+
+Prepare 0.14.0 with the relay component report contract `ComponentReport`: the
+JSON body relays send to NSD, previously written separately by NSD and relayd.
+It keeps `git_sha`, `sent_at_ms`, `version`, `capability_version` and
+`features` and adds optional `started_at_ms`, `advertised_name`, `enabled`
+(`udp`, `wss`, `mailbox`, `registry`), `region_member_id`, `tls_not_after_s`,
+`admission_mode` and `deployment_mode`, with strict decoding and validation. The body limit
+`MAX_COMPONENT_REPORT_BYTES` (4096) is derived from the field bounds. Receivers
+built on the old structure refuse the new fields: upgrade NSD before relays send
+them. No merge, tag or publication.
+
 ## 2026-11-12 01:00 [release]
 
 Prepare 0.13.0 with `GatewayReport` schema 3: the schema-2 form with tag 3 and one
