@@ -145,7 +145,7 @@ impl Snapshot {
             ],
         )?;
         if unsigned(field(fields, "schema")?)? != SNAPSHOT_SCHEMA {
-            return Err(ContractError::UnsupportedField);
+            return Err(ContractError::UnsupportedVersion);
         }
         let Value::Array(scope) = field(fields, "scope")? else {
             return Err(ContractError::InvalidField);

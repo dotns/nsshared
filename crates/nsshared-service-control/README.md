@@ -11,12 +11,23 @@ persistence, port allocation, lease timing, or traffic enforcement. Callers use
 the existing signed control transport and verify its authenticated identity
 before applying a decoded `Message`.
 
-The capability is `service_control.v1`; the wire schema is integer `1`. The
+The capability is `service_control.v1`; the outer message schema is integer `1`. The
 public entry points are `Message::encode` and `Message::decode`. `MessageBody`
 determines its wire kind, and each body has exact fields. Unknown fields,
 noncanonical CBOR, duplicate map keys, nonminimal item heads, invalid service
 references, stale body/header echoes, and malformed typed snapshots are
 rejected. The raw envelope is private to the crate.
+
+Snapshot content has its own required `schema` field, currently integer `2`,
+and uses the `ns.service.snapshot.v2` digest domain. Resources contain the
+publisher's `node6` and published port. The former `vip` field is rejected,
+including when its value is null. The default snapshot and message decoders
+reject v1 snapshots, which have no `schema` field and use the
+`ns.service.snapshot.v1` digest domain. An explicit unsupported schema returns
+`unsupported-version`; an unknown field returns `unsupported-field`.
+The outer `service_control.v1` capability alone does not establish support for
+snapshot v2. Producers must choose a compatible snapshot representation before
+sending it to a recipient.
 
 `ReportContent::canonical`, `ListenerIntent::canonical`, and
 `Snapshot::canonical` return domain-separated SHA-256 digests. A report contains
