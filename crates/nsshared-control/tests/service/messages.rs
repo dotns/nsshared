@@ -525,6 +525,34 @@ fn snapshot_message_bytes(content: Value, domain: &str) -> Vec<u8> {
 }
 
 #[test]
+fn explicit_unknown_snapshot_versions_do_not_require_the_v2_layout() {
+    let (content, _) = snapshot().canonical().unwrap();
+    let Value::Map(mut fields) = decode_canonical(&content).unwrap() else {
+        panic!("snapshot map");
+    };
+    fields
+        .iter_mut()
+        .find(|(key, _)| key == "schema")
+        .unwrap()
+        .1 = Value::UInt(3);
+    fields.push(("new_field".into(), Value::Null));
+    let with_new_field = Value::Map(fields.clone());
+    fields.retain(|(key, _)| key != "scope" && key != "new_field");
+
+    for value in [with_new_field, Value::Map(fields)] {
+        let content = encode_canonical(&value).unwrap();
+        assert_eq!(
+            Snapshot::decode(&content),
+            Err(ContractError::UnsupportedVersion)
+        );
+        assert_eq!(
+            Message::decode(&snapshot_message_bytes(value, "ns.service.snapshot.v3")),
+            Err(ContractError::UnsupportedVersion)
+        );
+    }
+}
+
+#[test]
 fn snapshot_message_rejects_legacy_content_versions_and_digest_domain() {
     let (content, _) = snapshot().canonical().unwrap();
     let Value::Map(fields) = decode_canonical(&content).unwrap() else {
