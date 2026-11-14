@@ -127,6 +127,23 @@ def document():
         ("extra-field", {"code": "scope-mismatch", "redirect": "other"}, False),
         ("wrong-body-type", ["scope-mismatch"], False),
     ]
+    legacy_snapshot = {
+        key: ([{**resource, "vip": None} for resource in value] if key == "resources" else value)
+        for key, value in live_snapshot.items() if key != "schema"
+    }
+    legacy_empty = {
+        "scope": [publisher, nsd, network], "snapshot_revision": 1,
+        "resources": [], "routes": [], "listeners": [], "grants": [], "withdrawals": [],
+    }
+    legacy_digest = service_digest("ns.service.snapshot.v1", legacy_snapshot)
+    legacy_message = {
+        **error_envelope, "kind": "snapshot.push", "session_seq": 1,
+        "body": {
+            "snapshot_revision": 1,
+            "snapshot_digest": bytes.fromhex(legacy_digest),
+            "content": cbor.encode_value(legacy_snapshot),
+        },
+    }
     return {
         "error_messages": [
             {"name": name, "cbor": cbor.encode_value({**error_envelope, "body": body}).hex(), "accepted": accepted}
@@ -142,6 +159,11 @@ def document():
         "snapshot_empty_sha256": service_digest("ns.service.snapshot.v2", {"schema": 2, "scope": [publisher, nsd, network], "snapshot_revision": 1, "resources": [], "routes": [], "listeners": [], "grants": [], "withdrawals": []}),
         "snapshot_nonempty_cbor": cbor.encode_value(live_snapshot).hex(),
         "snapshot_nonempty_sha256": service_digest("ns.service.snapshot.v2", live_snapshot),
+        "snapshot_v1_empty_cbor": cbor.encode_value(legacy_empty).hex(),
+        "snapshot_v1_empty_sha256": service_digest("ns.service.snapshot.v1", legacy_empty),
+        "snapshot_v1_nonempty_cbor": cbor.encode_value(legacy_snapshot).hex(),
+        "snapshot_v1_nonempty_sha256": legacy_digest,
+        "snapshot_v1_message_cbor": cbor.encode_value(legacy_message).hex(),
         # 32 nested arrays that each declare 16 384 members and carry none.
         "declared_length_cbor": (cbor.head(4, 16_384) * 32).hex(),
         "declared_length_error": "truncated",

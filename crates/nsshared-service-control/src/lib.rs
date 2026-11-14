@@ -30,7 +30,8 @@ pub mod message {
 /// Typed full recipient snapshots. Every nested map and collection is validated.
 pub mod snapshot {
     pub use nsshared_control::service::{
-        Grant, PublisherListener, Resource, Route, Snapshot, Withdrawal,
+        Grant, PublisherListener, Resource, Route, SNAPSHOT_V2_CAPABILITY, Snapshot,
+        SnapshotWireVersion, Withdrawal,
     };
 }
 
