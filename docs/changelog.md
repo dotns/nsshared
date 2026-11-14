@@ -1,3 +1,21 @@
+## 2026-11-15 [release candidate]
+
+Prepare `0.15.0-rc.0` for the P2 service VIP retirement. `Resource.vip` is removed
+from the Rust API; callers must remove that field from construction and access.
+Default service snapshots use schema 2 and the `ns.service.snapshot.v2` digest
+domain. Explicit `SnapshotWireVersion::V1` encoding supports the old
+canonical shape with `vip: null`; the default decoder remains strict v2.
+Unknown explicit versions are classified before checking version-specific fields.
+Deploy dual-version NSD before clients, select projection from authenticated
+session capabilities, and sign/verify each version's actual bytes and digest.
+The cross-repository mixed-version and native acceptance remain tracked by the
+existing ns P2 plan; this candidate does not claim their completion.
+
+`just semver` selects the previous reachable stable release dynamically and
+ignores RC tags. Facade API removals are reported and permitted only by an
+incompatible version bump, with upgrade suggestions on insufficient bumps.
+The candidate has no VIP field exemption and does not publish a stable release.
+
 ## 2026-11-12 15:00 [release]
 
 Prepare 0.14.0 with the relay component report contract `ComponentReport`: the
