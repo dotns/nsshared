@@ -455,6 +455,7 @@ fn snapshot_fields<'a>(value: &'a Value, envelope: &Envelope) -> Result<Fields<'
     let fields = exact_map(
         value,
         &[
+            "schema",
             "scope",
             "snapshot_revision",
             "resources",

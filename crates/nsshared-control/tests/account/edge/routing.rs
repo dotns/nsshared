@@ -109,7 +109,6 @@ fn snapshot() -> nsshared_control::service::Snapshot {
             },
             node6: nsshared_identity::identity::AddressGroup::derive(identity(1).as_bytes())
                 .n6_bytes(),
-            vip: None,
         }],
         routes: vec![],
         grants: vec![],

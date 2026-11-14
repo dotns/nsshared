@@ -26,8 +26,6 @@ pub struct Resource {
     pub protocols: Protocols,
     /// Publisher's Node6 address.
     pub node6: [u8; 16],
-    /// Optional service VIP, 4 or 16 network-order octets.
-    pub vip: Option<Vec<u8>>,
 }
 
 /// One service route target; no publisher backend is exposed here.
@@ -99,6 +97,9 @@ pub struct Snapshot {
     pub withdrawals: Vec<Withdrawal>,
 }
 
+pub(super) const SNAPSHOT_SCHEMA: u64 = 2;
+pub(super) const SNAPSHOT_DOMAIN: &str = "ns.service.snapshot.v2";
+
 impl Snapshot {
     /// Encodes a complete snapshot and returns its domain-separated digest.
     ///
@@ -108,7 +109,7 @@ impl Snapshot {
         self.validate_order()?;
         let value = self.value()?;
         let content = encode_canonical(&value)?;
-        let digest = domain_digest("ns.service.snapshot.v1", &content);
+        let digest = domain_digest(SNAPSHOT_DOMAIN, &content);
         Ok((content, digest))
     }
 
@@ -133,6 +134,7 @@ impl Snapshot {
         let fields = exact_map(
             value,
             &[
+                "schema",
                 "scope",
                 "snapshot_revision",
                 "resources",
@@ -142,6 +144,9 @@ impl Snapshot {
                 "withdrawals",
             ],
         )?;
+        if unsigned(field(fields, "schema")?)? != SNAPSHOT_SCHEMA {
+            return Err(ContractError::UnsupportedField);
+        }
         let Value::Array(scope) = field(fields, "scope")? else {
             return Err(ContractError::InvalidField);
         };
@@ -180,6 +185,7 @@ impl Snapshot {
 
     fn value(&self) -> Result<Value, ContractError> {
         Ok(map(vec![
+            ("schema", Value::UInt(SNAPSHOT_SCHEMA)),
             (
                 "scope",
                 Value::Array(vec![
@@ -240,10 +246,6 @@ impl Snapshot {
                 || item.port == 0
                 || (!item.protocols.tcp && !item.protocols.udp)
                 || !valid_service_label(&item.service_label)
-                || item
-                    .vip
-                    .as_ref()
-                    .is_some_and(|vip| vip.len() != 4 && vip.len() != 16)
             {
                 return Err(ContractError::InvalidField);
             }
@@ -380,12 +382,6 @@ impl Resource {
             ("port", Value::UInt(u64::from(self.port))),
             ("protocols", self.protocols.value()),
             ("node6", bytes(self.node6)),
-            (
-                "vip",
-                self.vip
-                    .as_ref()
-                    .map_or(Value::Null, |vip| Value::Bytes(vip.clone())),
-            ),
         ])
     }
 
@@ -401,14 +397,8 @@ impl Resource {
                 "port",
                 "protocols",
                 "node6",
-                "vip",
             ],
         )?;
-        let vip = match field(fields, "vip")? {
-            Value::Null => None,
-            Value::Bytes(vip) => Some(vip.clone()),
-            _ => return Err(ContractError::InvalidField),
-        };
         Ok(Self {
             service_ref: ServiceRef::from_value(field(fields, "service_ref")?)?,
             service_label: super::contract::text(field(fields, "service_label")?)?.to_owned(),
@@ -418,7 +408,6 @@ impl Resource {
             port: port(field(fields, "port")?)?,
             protocols: Protocols::from_value(field(fields, "protocols")?)?,
             node6: fixed(field(fields, "node6")?)?,
-            vip,
         })
     }
 }

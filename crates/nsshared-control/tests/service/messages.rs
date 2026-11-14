@@ -91,7 +91,6 @@ fn snapshot() -> Snapshot {
                 udp: true,
             },
             node6: [6; 16],
-            vip: Some(vec![10, 0, 0, 8]),
         }],
         routes: vec![Route {
             service_ref: reference(1),
@@ -343,6 +342,34 @@ fn missing_fields_zero_counters_and_cross_scope_are_rejected() {
     }));
     report.network_id = [99; 16];
     assert!(report.encode().is_err());
+}
+
+#[test]
+fn snapshot_v2_rejects_missing_version_and_legacy_resource_vip() {
+    let (content, _) = snapshot().canonical().unwrap();
+    let Value::Map(mut fields) = decode_canonical(&content).unwrap() else {
+        panic!("snapshot map");
+    };
+    fields.retain(|(key, _)| key != "schema");
+    assert!(Snapshot::decode(&encode_canonical(&Value::Map(fields.clone())).unwrap()).is_err());
+    fields.push(("schema".into(), Value::UInt(1)));
+    assert!(Snapshot::decode(&encode_canonical(&Value::Map(fields)).unwrap()).is_err());
+
+    let Value::Map(mut fields) = decode_canonical(&content).unwrap() else {
+        panic!("snapshot map");
+    };
+    let (_, Value::Array(resources)) = fields
+        .iter_mut()
+        .find(|(key, _)| key == "resources")
+        .unwrap()
+    else {
+        panic!("resource array");
+    };
+    let Value::Map(resource) = &mut resources[0] else {
+        panic!("resource map");
+    };
+    resource.push(("vip".into(), Value::Null));
+    assert!(Snapshot::decode(&encode_canonical(&Value::Map(fields)).unwrap()).is_err());
 }
 
 #[test]
