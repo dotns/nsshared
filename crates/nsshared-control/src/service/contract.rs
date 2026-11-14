@@ -701,7 +701,7 @@ impl ListenerIntent {
 pub fn snapshot_digest(snapshot: &Value) -> Result<Digest, ContractError> {
     super::snapshot::Snapshot::from_value(snapshot)?;
     Ok(domain_digest(
-        "ns.service.snapshot.v1",
+        super::snapshot::SNAPSHOT_DOMAIN,
         &encode_canonical(snapshot)?,
     ))
 }

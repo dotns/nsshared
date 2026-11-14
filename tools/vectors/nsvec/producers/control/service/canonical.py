@@ -78,6 +78,7 @@ def document():
     }
     live_snapshot = {
         "scope": [live_publisher, live_nsd, live_network],
+        "schema": 2,
         "snapshot_revision": 1,
         "resources": [{
             "service_ref": live_ref,
@@ -88,7 +89,6 @@ def document():
             "port": 8080,
             "protocols": ["tcp", "udp"],
             "node6": bytes([6]) * 16,
-            "vip": bytes([10, 0, 0, 8]),
         }],
         "routes": [{
             "service_ref": live_ref,
@@ -138,10 +138,10 @@ def document():
         "listener_cbor": cbor.encode_value(listener).hex(),
         "listener_sha256": service_digest("ns.service.listener.v1", listener),
         "listener_backend_changed_sha256": service_digest("ns.service.listener.v1", changed_backend),
-        "snapshot_empty_cbor": cbor.encode_value({"scope": [publisher, nsd, network], "snapshot_revision": 1, "resources": [], "routes": [], "listeners": [], "grants": [], "withdrawals": []}).hex(),
-        "snapshot_empty_sha256": service_digest("ns.service.snapshot.v1", {"scope": [publisher, nsd, network], "snapshot_revision": 1, "resources": [], "routes": [], "listeners": [], "grants": [], "withdrawals": []}),
+        "snapshot_empty_cbor": cbor.encode_value({"schema": 2, "scope": [publisher, nsd, network], "snapshot_revision": 1, "resources": [], "routes": [], "listeners": [], "grants": [], "withdrawals": []}).hex(),
+        "snapshot_empty_sha256": service_digest("ns.service.snapshot.v2", {"schema": 2, "scope": [publisher, nsd, network], "snapshot_revision": 1, "resources": [], "routes": [], "listeners": [], "grants": [], "withdrawals": []}),
         "snapshot_nonempty_cbor": cbor.encode_value(live_snapshot).hex(),
-        "snapshot_nonempty_sha256": service_digest("ns.service.snapshot.v1", live_snapshot),
+        "snapshot_nonempty_sha256": service_digest("ns.service.snapshot.v2", live_snapshot),
         # 32 nested arrays that each declare 16 384 members and carry none.
         "declared_length_cbor": (cbor.head(4, 16_384) * 32).hex(),
         "declared_length_error": "truncated",
