@@ -100,6 +100,30 @@ pub struct Snapshot {
 pub(super) const SNAPSHOT_SCHEMA: u64 = 2;
 pub(super) const SNAPSHOT_DOMAIN: &str = "ns.service.snapshot.v2";
 
+pub(super) fn snapshot_fields(value: &Value) -> Result<&[(String, Value)], ContractError> {
+    if let Value::Map(fields) = value
+        && let Ok(Value::UInt(schema)) = field(fields, "schema")
+        && *schema != SNAPSHOT_SCHEMA
+    {
+        return Err(ContractError::UnsupportedVersion);
+    }
+    let fields = exact_map(
+        value,
+        &[
+            "schema",
+            "scope",
+            "snapshot_revision",
+            "resources",
+            "routes",
+            "grants",
+            "listeners",
+            "withdrawals",
+        ],
+    )?;
+    unsigned(field(fields, "schema")?)?;
+    Ok(fields)
+}
+
 /// Additional capability declaring support for snapshot schema 2.
 pub const SNAPSHOT_V2_CAPABILITY: &str = "service_snapshot.v2";
 
@@ -167,22 +191,7 @@ impl Snapshot {
     /// # Errors
     /// Returns an error for unknown nested fields, invalid scope or member order.
     pub fn from_value(value: &Value) -> Result<Self, ContractError> {
-        let fields = exact_map(
-            value,
-            &[
-                "schema",
-                "scope",
-                "snapshot_revision",
-                "resources",
-                "routes",
-                "grants",
-                "listeners",
-                "withdrawals",
-            ],
-        )?;
-        if unsigned(field(fields, "schema")?)? != SNAPSHOT_SCHEMA {
-            return Err(ContractError::UnsupportedVersion);
-        }
+        let fields = snapshot_fields(value)?;
         let Value::Array(scope) = field(fields, "scope")? else {
             return Err(ContractError::InvalidField);
         };
