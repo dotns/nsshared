@@ -69,27 +69,7 @@ vectors-check:
 account-migration-check:
     python3 -B scripts/account_migration.py check
 
-# Check the public API of the library crates against the previous release tag.
-# In 0.x a minor version bump may break the API; any other bump must not.
-# Facades re-export other workspace crates, which cargo-semver-checks does not
-# follow; scripts/api_surface.py checks them. Crates absent at the tag are skipped.
-# Default features include the account contract as part of the public API.
+# Compare library APIs with the previous reachable stable release (not an RC).
+# Defining crates use cargo-semver-checks; facades follow workspace re-exports.
 semver:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    baseline="$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude '*-*' HEAD^ 2>/dev/null || true)"
-    if [ -z "$baseline" ]; then
-        echo "semver: no release tag before HEAD; skipped"
-        exit 0
-    fi
-    facades=" nsshared-proto nsshared-service-control "
-    for manifest in crates/*/Cargo.toml; do
-        package="$(basename "$(dirname "$manifest")")"
-        if [[ "$facades" == *" $package "* ]]; then
-            python3 -B scripts/api_surface.py check "$package" --baseline "$baseline"
-        elif git cat-file -e "$baseline:$manifest" 2>/dev/null; then
-            cargo semver-checks --package "$package" --baseline-rev "$baseline" --default-features
-        else
-            echo "semver: $package has no release at $baseline; skipped"
-        fi
-    done
+    python3 -B scripts/semver.py
