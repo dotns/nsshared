@@ -9,8 +9,8 @@ use super::message::{
     ReportAccepted, ReportBinding, ReportReplace, RuntimeBind, RuntimeFloorResult, ServiceLeaseRef,
     SnapshotAck, SnapshotPush,
 };
-use super::snapshot::{Snapshot, proposal_from_value, proposal_value};
-use nsshared_codec::cbor::value::Value;
+use super::snapshot::{Snapshot, SnapshotWireVersion, proposal_from_value, proposal_value};
+use nsshared_codec::cbor::value::{Value, encode_canonical};
 
 impl Message {
     /// Encodes an exact schema-1 message. The body variant fixes the wire kind.
@@ -18,7 +18,22 @@ impl Message {
     /// # Errors
     /// Returns an error for invalid binding, content or canonical CBOR.
     pub fn encode(&self) -> Result<Vec<u8>, ContractError> {
-        RawEnvelope {
+        self.encode_for_snapshot(SnapshotWireVersion::V2)
+    }
+
+    /// Encodes a message using the session's selected snapshot format.
+    ///
+    /// Only `SnapshotPush` varies by version. All message, scope and snapshot
+    /// validation runs before producing the selected representation. Sign these
+    /// returned bytes as the control payload. The default decoder accepts V2 only.
+    ///
+    /// # Errors
+    /// Returns an error for invalid binding, content or canonical CBOR.
+    pub fn encode_for_snapshot(
+        &self,
+        version: SnapshotWireVersion,
+    ) -> Result<Vec<u8>, ContractError> {
+        let mut envelope = RawEnvelope {
             kind: self.body.kind().as_str().to_owned(),
             nsd_id: self.nsd_id,
             network_id: self.network_id,
@@ -29,8 +44,14 @@ impl Message {
             request_id: self.request_id,
             session_seq: self.session_seq,
             body: self.body.value()?,
+        };
+        envelope.validate()?;
+        if version == SnapshotWireVersion::V1
+            && let MessageBody::SnapshotPush(body) = &self.body
+        {
+            envelope.body = snapshot_push_value(&body.snapshot, version)?;
         }
-        .encode()
+        Ok(encode_canonical(&envelope.value())?)
     }
 
     /// Decodes canonical CBOR to an exhaustive typed body.
@@ -88,15 +109,7 @@ impl MessageBody {
                 report_accepted_value(body)
             }
             Self::SnapshotPush(body) => {
-                let (content, digest) = body.snapshot.canonical()?;
-                map(vec![
-                    (
-                        "snapshot_revision",
-                        Value::UInt(body.snapshot.snapshot_revision),
-                    ),
-                    ("snapshot_digest", bytes(digest)),
-                    ("content", Value::Bytes(content)),
-                ])
+                snapshot_push_value(&body.snapshot, SnapshotWireVersion::V2)?
             }
             Self::SnapshotAck(body) => map(vec![
                 ("snapshot_revision", Value::UInt(body.snapshot_revision)),
@@ -209,6 +222,18 @@ impl MessageBody {
             MessageKind::Error => Self::Error(text(field(fields, "code")?)?.to_owned()),
         })
     }
+}
+
+fn snapshot_push_value(
+    snapshot: &Snapshot,
+    version: SnapshotWireVersion,
+) -> Result<Value, ContractError> {
+    let (content, digest) = snapshot.canonical_for(version)?;
+    Ok(map(vec![
+        ("snapshot_revision", Value::UInt(snapshot.snapshot_revision)),
+        ("snapshot_digest", bytes(digest)),
+        ("content", Value::Bytes(content)),
+    ]))
 }
 
 fn fields(value: Value) -> Vec<(String, Value)> {

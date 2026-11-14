@@ -11,7 +11,7 @@ use nsshared_control::{
     service::ReportContent, service::ReportReplace, service::Resource, service::Route,
     service::RuntimeBind, service::RuntimeFloorResult, service::ServiceLeaseRef,
     service::ServiceRef, service::Snapshot, service::SnapshotAck, service::SnapshotPush,
-    service::Withdrawal,
+    service::SnapshotWireVersion, service::Withdrawal,
 };
 
 fn reference(service: u8) -> ServiceRef {
@@ -289,6 +289,20 @@ fn every_kind_roundtrips_and_rejects_unknown_body_field() {
     for body in cases() {
         let message = message(body);
         let bytes = message.encode().unwrap();
+        assert_eq!(
+            message
+                .encode_for_snapshot(SnapshotWireVersion::V2)
+                .unwrap(),
+            bytes
+        );
+        if !matches!(message.body, MessageBody::SnapshotPush(_)) {
+            assert_eq!(
+                message
+                    .encode_for_snapshot(SnapshotWireVersion::V1)
+                    .unwrap(),
+                bytes
+            );
+        }
         assert_eq!(Message::decode(&bytes).unwrap(), message);
         let mut value = decode_canonical(&bytes).unwrap();
         if let Value::Map(ref mut envelope) = value {
@@ -304,6 +318,112 @@ fn every_kind_roundtrips_and_rejects_unknown_body_field() {
             message.body.kind()
         );
     }
+}
+
+#[test]
+fn legacy_encoding_matches_independent_snapshot_and_message_vectors() {
+    let vectors: serde_json::Value = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/vectors/service/canonical.json"
+    )))
+    .unwrap();
+    let empty = Snapshot::decode(&nsshared_testkit::hex::unhex(
+        vectors["snapshot_empty_cbor"].as_str().unwrap(),
+    ))
+    .unwrap();
+    for (snapshot, suffix) in [(empty, "empty"), (snapshot(), "nonempty")] {
+        let (content, digest) = snapshot.canonical_for(SnapshotWireVersion::V1).unwrap();
+        assert_eq!(
+            nsshared_testkit::hex::encode(&content),
+            vectors[format!("snapshot_v1_{suffix}_cbor")]
+                .as_str()
+                .unwrap()
+        );
+        assert_eq!(
+            nsshared_testkit::hex::encode(&digest),
+            vectors[format!("snapshot_v1_{suffix}_sha256")]
+                .as_str()
+                .unwrap()
+        );
+        assert_eq!(Snapshot::decode(&content), Err(ContractError::InvalidField));
+        assert_ne!(digest, snapshot.canonical().unwrap().1);
+        assert_eq!(
+            snapshot.canonical_for(SnapshotWireVersion::V2).unwrap(),
+            snapshot.canonical().unwrap()
+        );
+    }
+    let push = message(MessageBody::SnapshotPush(SnapshotPush {
+        snapshot: snapshot(),
+    }));
+    let wire = push.encode_for_snapshot(SnapshotWireVersion::V1).unwrap();
+    assert_eq!(
+        nsshared_testkit::hex::encode(&wire),
+        vectors["snapshot_v1_message_cbor"].as_str().unwrap()
+    );
+    assert_eq!(Message::decode(&wire), Err(ContractError::InvalidField));
+}
+
+#[test]
+fn legacy_encoding_preserves_snapshot_and_envelope_validation() {
+    let mut wrong_scope = snapshot();
+    wrong_scope.resources[0].service_ref.network_id = [99; 16];
+    let mut wrong_target = snapshot();
+    wrong_target.target_identity = [7; 32];
+    let mut wrong_route = snapshot();
+    wrong_route.routes[0].destination_node6 = [99; 16];
+    let mut zero_revision = snapshot();
+    zero_revision.snapshot_revision = 0;
+    let mut duplicate = snapshot();
+    duplicate.resources.push(duplicate.resources[0].clone());
+    let mut unordered = snapshot();
+    let mut second = unordered.resources[0].clone();
+    second.service_ref = reference(2);
+    unordered.resources.insert(0, second);
+    let mut invalid_grant = snapshot();
+    invalid_grant.grants[0].policy_version = 0;
+    for (snapshot, expected) in [
+        (wrong_scope, ContractError::DigestConflict),
+        (wrong_target, ContractError::DigestConflict),
+        (wrong_route, ContractError::DigestConflict),
+        (zero_revision, ContractError::InvalidField),
+        (duplicate, ContractError::InvalidField),
+        (unordered, ContractError::InvalidField),
+        (invalid_grant, ContractError::InvalidField),
+    ] {
+        for version in [SnapshotWireVersion::V1, SnapshotWireVersion::V2] {
+            assert_eq!(snapshot.canonical_for(version), Err(expected));
+            let push = message(MessageBody::SnapshotPush(SnapshotPush {
+                snapshot: snapshot.clone(),
+            }));
+            assert_eq!(push.encode_for_snapshot(version), Err(expected));
+        }
+    }
+    let push = message(MessageBody::SnapshotPush(SnapshotPush {
+        snapshot: snapshot(),
+    }));
+    let mut wrong_network = push.clone();
+    wrong_network.network_id = [99; 16];
+    let mut wrong_subject = push.clone();
+    wrong_subject.subject_identity = [99; 32];
+    let mut missing_session = push.clone();
+    missing_session.session_seq = None;
+    let mut zero_generation = push;
+    zero_generation.runtime_generation = Some(0);
+    for invalid in [
+        wrong_network,
+        wrong_subject,
+        missing_session,
+        zero_generation,
+    ] {
+        for version in [SnapshotWireVersion::V1, SnapshotWireVersion::V2] {
+            assert!(invalid.encode_for_snapshot(version).is_err());
+        }
+    }
+    let invalid = message(MessageBody::Error("unknown-refusal".into()));
+    assert_eq!(
+        invalid.encode_for_snapshot(SnapshotWireVersion::V1),
+        Err(ContractError::UnsupportedField)
+    );
 }
 
 #[test]
