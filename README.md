@@ -96,10 +96,22 @@ See `docs/decisions/2026-10-02-ns-shared-next-baseline.md`.
 
 Tags `vX.Y.Z` mark releases. While in 0.x, a minor bump may break the API and
 a patch bump must not; from 1.0, semver applies. `just semver` enforces this
-against the previous tag for every library crate that exists at that tag:
+against the highest reachable stable release before the candidate release for
+every library crate that exists at that tag. RCs compare with that stable release,
+not an earlier RC. For example, `0.15.0-rc.0`, `0.15.0-rc.1` and the `0.15.0`
+release compare with `v0.14.0`; `0.15.1` compares with `v0.15.0`.
+An unchanged version after a stable release still compares with that release.
+Fetch the full history and release tags before running the check.
+The checks use
 cargo-semver-checks for the crates that define their items, and
 `scripts/api_surface.py` for the facades, whose items live in other workspace
-crates. Wire
+crates. Facade checks always report removed API paths, even when an incompatible
+version bump permits them. An insufficient bump fails with the baseline and
+candidate versions and a suggested incompatible release line; missing or invalid
+version information fails rather than bypassing checks. No per-field exception
+is used for the service VIP removal.
+
+Wire
 formats change only with a new protocol version or context string, never
 silently within one.
 

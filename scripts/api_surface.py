@@ -7,10 +7,11 @@ other workspace crates.
 
 `list` prints one line per public item, field, variant, method and trait impl at
 every public path of PACKAGE. `check` builds the same listing for PACKAGE at git
-revision REV and fails when any baseline line is missing from the working tree,
+revision REV and reports any baseline line missing from the working tree,
 that is when an item, a path or a signature was removed or changed. Types are
 compared by name, so an item moved to another workspace crate and re-exported at
-its old path is unchanged. Additions are allowed.
+its old path is unchanged. Additions are allowed. Removals fail unless the
+package version advances to an incompatible release line (0.x minor or major).
 
 Rustdoc JSON is unstable; the tool sets RUSTC_BOOTSTRAP for the documented
 crates only, as cargo-semver-checks does.
@@ -26,13 +27,16 @@ import sys
 import tarfile
 import tempfile
 
+from semver import Version
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 def workspace_packages(root):
     metadata = json.loads(subprocess.check_output(
         ["cargo", "metadata", "--format-version", "1", "--no-deps", "--locked"], cwd=root))
-    return {p["name"] for p in metadata["packages"]}
+    return {p["name"]: Version.parse(p["version"], p["manifest_path"])
+            for p in metadata["packages"]}
 
 
 def build_docs(root, package, target, features=()):
@@ -385,6 +389,27 @@ def excluded(line, prefixes):
                for word in subjects for prefix in prefixes)
 
 
+def check_surface(package, baseline_ref, before, after, baseline_version, candidate, excludes=()):
+    """Report removals even when the version bump permits them."""
+    if candidate.core < baseline_version.core:
+        raise ValueError(f"{package}: candidate {candidate.text} is older than baseline {baseline_version.text}")
+    missing = sorted(line for line in before - after if not excluded(line, excludes))
+    for line in missing:
+        print(f"missing: {line}")
+    print(f"api-surface {package} against {baseline_ref}: "
+          f"{baseline_version.text} -> {candidate.text}; {len(before)} baseline lines, "
+          f"{len(missing)} missing, {len(after - before)} added")
+    if not missing:
+        return 0
+    if candidate.allows_breaking_from(baseline_version):
+        print("api-surface: breaking changes reported; permitted by the version bump")
+        return 0
+    print(f"error: {package}: breaking changes require a new incompatible release line; "
+          f"use {baseline_version.next_breaking()} (or its prerelease, such as "
+          f"{baseline_version.next_breaking()}-rc.0), or restore compatibility", file=sys.stderr)
+    return 1
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("command", choices=["list", "check"])
@@ -404,18 +429,21 @@ def main():
     revision = subprocess.check_output(["git", "rev-parse", options.baseline], cwd=ROOT, text=True).strip()
     with tempfile.TemporaryDirectory() as directory:
         export(revision, directory)
-        if options.package not in workspace_packages(directory):
+        versions = workspace_packages(directory)
+        if options.package not in versions:
             print(f"api-surface: {options.package} does not exist at {options.baseline}; skipped")
             return 0
+        baseline_version = versions[options.package]
+        candidate = workspace_packages(ROOT)[options.package]
         before = listing(pathlib.Path(directory), options.package, target / revision[:12])
     after = listing(ROOT, options.package, target / "current")
-    missing = sorted(line for line in before - after if not excluded(line, options.exclude))
-    for line in missing:
-        print(f"missing: {line}")
-    print(f"api-surface {options.package} against {options.baseline}: {len(before)} baseline lines, "
-          f"{len(missing)} missing, {len(after - before)} added")
-    return 1 if missing else 0
+    return check_surface(options.package, options.baseline, before, after,
+                         baseline_version, candidate, options.exclude)
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except (ValueError, OSError, subprocess.CalledProcessError) as error:
+        print(f"error: api-surface: {error}", file=sys.stderr)
+        sys.exit(1)

@@ -91,12 +91,12 @@ def vectors():
                 wrong = copy.deepcopy(lease)
                 wrong['body'][field] = value
                 pair('lease-mismatch-' + field, acquire, wrong, False)
-        # Snapshot content uses its own unchanged M6 map and domain-separated digest.
-        snapshot = dict(scope=[node, ident(3), ident(network)],
+        # Snapshot content carries its own schema and domain-separated digest.
+        snapshot = dict(schema=2, scope=[node, ident(3), ident(network)],
                         snapshot_revision=1, resources=[], routes=[], listeners=[], grants=[], withdrawals=[])
         content = cbor.encode_value(snapshot)
         push = message('snapshot.push', dict(snapshot_revision=1,
-            snapshot_digest=hashlib.sha256(b'ns.service.snapshot.v1\0'+content).digest(), content=content), network)
+            snapshot_digest=hashlib.sha256(b'ns.service.snapshot.v2\0'+content).digest(), content=content), network)
         for kind, body in [('snapshot.push', push['body']), ('port.cancel', proposal), ('port.query', proposal)]:
             event = message(kind, body, network)
             raw = envelope(cbor.encode_value(event), nonce=15)
