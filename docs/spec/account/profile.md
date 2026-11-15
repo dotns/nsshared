@@ -18,6 +18,7 @@ and family is specified separately:
 | [Subnet](subnet.md) | Family 4: Subnet selection, Exit grants and client route views, provider reports and mappings |
 | [Edge](edge.md) | Family 7: public-edge routes, authentication policy, material, confidential configuration, service declarations |
 | [Relay](relay.md) | Family 8: admission and participant rosters, participant sessions, directory bindings |
+| [Public ingress billing](public-ingress-billing.md) | Family 7 signed billing bindings and family 9 clientless public usage; explicit behavioral capability |
 | [Usage](usage.md) | Families 9 and 10: service and relay usage, reports and answers, profile publications |
 
 Contracts use schema 1 (`SCHEMA`); local admission JSON uses schema 3. They are pure:

@@ -61,7 +61,10 @@ from nsvec.producers.control.service import floor as control_service_floor
 from nsvec.producers.control.account.subnet import readiness as exit_readiness
 from nsvec.producers.control.account.subnet import readiness_publication as exit_readiness_publication
 
+from nsvec.producers.control.account.usage import public_ingress
+
 PRODUCERS = [
+    public_ingress,
     control_service_floor,
     control_account_control_fenced_gateway,
     identity_discovery,
