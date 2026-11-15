@@ -26,8 +26,6 @@ pub struct Resource {
     pub protocols: Protocols,
     /// Publisher's Node6 address.
     pub node6: [u8; 16],
-    /// Optional service VIP, 4 or 16 network-order octets.
-    pub vip: Option<Vec<u8>>,
 }
 
 /// One service route target; no publisher backend is exposed here.
@@ -99,16 +97,79 @@ pub struct Snapshot {
     pub withdrawals: Vec<Withdrawal>,
 }
 
+pub(super) const SNAPSHOT_SCHEMA: u64 = 2;
+pub(super) const SNAPSHOT_DOMAIN: &str = "ns.service.snapshot.v2";
+
+pub(super) fn snapshot_fields(value: &Value) -> Result<&[(String, Value)], ContractError> {
+    if let Value::Map(fields) = value
+        && let Ok(Value::UInt(schema)) = field(fields, "schema")
+        && *schema != SNAPSHOT_SCHEMA
+    {
+        return Err(ContractError::UnsupportedVersion);
+    }
+    let fields = exact_map(
+        value,
+        &[
+            "schema",
+            "scope",
+            "snapshot_revision",
+            "resources",
+            "routes",
+            "grants",
+            "listeners",
+            "withdrawals",
+        ],
+    )?;
+    unsigned(field(fields, "schema")?)?;
+    Ok(fields)
+}
+
+/// Additional capability declaring support for snapshot schema 2.
+pub const SNAPSHOT_V2_CAPABILITY: &str = "service_snapshot.v2";
+
+/// Recipient snapshot format selected for an authenticated service-control session.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SnapshotWireVersion {
+    /// Legacy map without a schema field; every resource carries `vip: null`.
+    V1,
+    /// Schema 2 with publisher Node6 addresses and no resource VIP field.
+    V2,
+}
+
+impl SnapshotWireVersion {
+    const fn domain(self) -> &'static str {
+        match self {
+            Self::V1 => "ns.service.snapshot.v1",
+            Self::V2 => SNAPSHOT_DOMAIN,
+        }
+    }
+}
+
 impl Snapshot {
     /// Encodes a complete snapshot and returns its domain-separated digest.
     ///
     /// # Errors
     /// Returns an error for invalid fields, duplicate keys or nonpublisher backend exposure.
     pub fn canonical(&self) -> Result<(Vec<u8>, Digest), ContractError> {
+        self.canonical_for(SnapshotWireVersion::V2)
+    }
+
+    /// Encodes a snapshot for the recipient's negotiated wire version.
+    ///
+    /// V1 reproduces the legacy NSD projection with null VIPs. Callers must bind
+    /// the selected version and resulting digest to the authenticated session,
+    /// including acknowledgement, readiness and historical snapshot checks.
+    ///
+    /// # Errors
+    /// Returns an error for invalid fields, member order or backend exposure.
+    pub fn canonical_for(
+        &self,
+        version: SnapshotWireVersion,
+    ) -> Result<(Vec<u8>, Digest), ContractError> {
         self.validate_order()?;
-        let value = self.value()?;
+        let value = self.value(version)?;
         let content = encode_canonical(&value)?;
-        let digest = domain_digest("ns.service.snapshot.v1", &content);
+        let digest = domain_digest(version.domain(), &content);
         Ok((content, digest))
     }
 
@@ -130,18 +191,7 @@ impl Snapshot {
     /// # Errors
     /// Returns an error for unknown nested fields, invalid scope or member order.
     pub fn from_value(value: &Value) -> Result<Self, ContractError> {
-        let fields = exact_map(
-            value,
-            &[
-                "scope",
-                "snapshot_revision",
-                "resources",
-                "routes",
-                "grants",
-                "listeners",
-                "withdrawals",
-            ],
-        )?;
+        let fields = snapshot_fields(value)?;
         let Value::Array(scope) = field(fields, "scope")? else {
             return Err(ContractError::InvalidField);
         };
@@ -178,8 +228,8 @@ impl Snapshot {
         Ok(snapshot)
     }
 
-    fn value(&self) -> Result<Value, ContractError> {
-        Ok(map(vec![
+    fn value(&self, version: SnapshotWireVersion) -> Result<Value, ContractError> {
+        let mut fields = vec![
             (
                 "scope",
                 Value::Array(vec![
@@ -191,7 +241,12 @@ impl Snapshot {
             ("snapshot_revision", Value::UInt(self.snapshot_revision)),
             (
                 "resources",
-                Value::Array(self.resources.iter().map(Resource::value).collect()),
+                Value::Array(
+                    self.resources
+                        .iter()
+                        .map(|item| item.value(version))
+                        .collect(),
+                ),
             ),
             (
                 "routes",
@@ -214,7 +269,11 @@ impl Snapshot {
                 "withdrawals",
                 Value::Array(self.withdrawals.iter().map(Withdrawal::value).collect()),
             ),
-        ]))
+        ];
+        if version == SnapshotWireVersion::V2 {
+            fields.push(("schema", Value::UInt(SNAPSHOT_SCHEMA)));
+        }
+        Ok(map(fields))
     }
 
     fn validate_order(&self) -> Result<(), ContractError> {
@@ -240,10 +299,6 @@ impl Snapshot {
                 || item.port == 0
                 || (!item.protocols.tcp && !item.protocols.udp)
                 || !valid_service_label(&item.service_label)
-                || item
-                    .vip
-                    .as_ref()
-                    .is_some_and(|vip| vip.len() != 4 && vip.len() != 16)
             {
                 return Err(ContractError::InvalidField);
             }
@@ -370,8 +425,8 @@ fn nonzero(value: &Value) -> Result<u64, ContractError> {
 }
 
 impl Resource {
-    fn value(&self) -> Value {
-        map(vec![
+    fn value(&self, version: SnapshotWireVersion) -> Value {
+        let mut fields = vec![
             ("service_ref", self.service_ref.value()),
             ("service_label", Value::Text(self.service_label.clone())),
             ("publisher_identity", bytes(self.publisher_identity)),
@@ -380,13 +435,11 @@ impl Resource {
             ("port", Value::UInt(u64::from(self.port))),
             ("protocols", self.protocols.value()),
             ("node6", bytes(self.node6)),
-            (
-                "vip",
-                self.vip
-                    .as_ref()
-                    .map_or(Value::Null, |vip| Value::Bytes(vip.clone())),
-            ),
-        ])
+        ];
+        if version == SnapshotWireVersion::V1 {
+            fields.push(("vip", Value::Null));
+        }
+        map(fields)
     }
 
     fn from_value(value: &Value) -> Result<Self, ContractError> {
@@ -401,14 +454,8 @@ impl Resource {
                 "port",
                 "protocols",
                 "node6",
-                "vip",
             ],
         )?;
-        let vip = match field(fields, "vip")? {
-            Value::Null => None,
-            Value::Bytes(vip) => Some(vip.clone()),
-            _ => return Err(ContractError::InvalidField),
-        };
         Ok(Self {
             service_ref: ServiceRef::from_value(field(fields, "service_ref")?)?,
             service_label: super::contract::text(field(fields, "service_label")?)?.to_owned(),
@@ -418,7 +465,6 @@ impl Resource {
             port: port(field(fields, "port")?)?,
             protocols: Protocols::from_value(field(fields, "protocols")?)?,
             node6: fixed(field(fields, "node6")?)?,
-            vip,
         })
     }
 }

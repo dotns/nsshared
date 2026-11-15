@@ -234,7 +234,7 @@ impl Envelope {
         Ok(message)
     }
 
-    fn validate(&self) -> Result<(), ContractError> {
+    pub(super) fn validate(&self) -> Result<(), ContractError> {
         let floor = matches!(self.kind.as_str(), "runtime.floor" | "runtime.floor.result");
         let bootstrap = matches!(self.kind.as_str(), "runtime.floor" | "runtime.bind");
         if self.kind.is_empty()
@@ -253,7 +253,7 @@ impl Envelope {
         body::validate(self)
     }
 
-    fn value(&self) -> Value {
+    pub(super) fn value(&self) -> Value {
         map(vec![
             ("schema", Value::UInt(SCHEMA)),
             ("kind", Value::Text(self.kind.clone())),
@@ -701,7 +701,7 @@ impl ListenerIntent {
 pub fn snapshot_digest(snapshot: &Value) -> Result<Digest, ContractError> {
     super::snapshot::Snapshot::from_value(snapshot)?;
     Ok(domain_digest(
-        "ns.service.snapshot.v1",
+        super::snapshot::SNAPSHOT_DOMAIN,
         &encode_canonical(snapshot)?,
     ))
 }

@@ -117,6 +117,7 @@ fn independent_snapshot_vector() {
     let nsd: [u8; 16] = std::array::from_fn(|index| index as u8);
     let network: [u8; 16] = std::array::from_fn(|index| (index + 16) as u8);
     let snapshot = Value::Map(vec![
+        ("schema".into(), Value::UInt(2)),
         ("withdrawals".into(), Value::Array(vec![])),
         ("resources".into(), Value::Array(vec![])),
         ("routes".into(), Value::Array(vec![])),

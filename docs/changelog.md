@@ -10,10 +10,22 @@ existing fixture bytes and the existing family registry, public-edge, private,
 relay and M6 encodings. No production activation, tag or release publication.
 
 The new exhaustive enum members require a 0.x minor per the versioning policy.
-The independent Snapshot v2 branch prepares 0.15.0-rc.0: reconcile the release
-number, workspace/lock metadata and changelog when combining
-changes; neither feature depends on the other. The ServiceRef and Snapshot codecs
-are unchanged here. Deploy the receiver before public producers and qualify each
+Include the P2 service VIP retirement in 0.15.0. `Resource.vip` is removed
+from the Rust API; callers must remove that field from construction and access.
+Default service snapshots use schema 2 and the `ns.service.snapshot.v2` digest
+domain. Explicit `SnapshotWireVersion::V1` encoding supports the old
+canonical shape with `vip: null`; the default decoder remains strict v2.
+Unknown explicit versions are classified before checking version-specific fields.
+Deploy dual-version NSD before clients, select projection from authenticated
+session capabilities, and sign/verify each version's actual bytes and digest.
+The cross-repository mixed-version and native acceptance remain tracked by the
+existing ns P2 plan; this candidate does not claim their completion.
+
+`just semver` selects the previous reachable stable release dynamically and
+ignores RC tags. Facade API removals are reported and permitted only by an
+incompatible version bump, with upgrade suggestions on insufficient bumps.
+
+Deploy the receiver before public producers and qualify each
 peer's behavioural capability and authenticated profile catalogue.
 
 Verification: full `just qa` passed on the isolated implementation checkout,

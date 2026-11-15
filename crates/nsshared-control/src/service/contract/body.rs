@@ -452,18 +452,7 @@ fn validate_bindings(value: &Value, envelope: &Envelope) -> Result<(), ContractE
 }
 
 fn snapshot_fields<'a>(value: &'a Value, envelope: &Envelope) -> Result<Fields<'a>, ContractError> {
-    let fields = exact_map(
-        value,
-        &[
-            "scope",
-            "snapshot_revision",
-            "resources",
-            "routes",
-            "listeners",
-            "grants",
-            "withdrawals",
-        ],
-    )?;
+    let fields = super::super::snapshot::snapshot_fields(value)?;
     let Value::Array(scope) = field(fields, "scope")? else {
         return Err(ContractError::InvalidField);
     };
