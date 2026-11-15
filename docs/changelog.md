@@ -1,3 +1,27 @@
+## 2026-11-15 [release]
+
+Prepare 0.15.0 for clientless public ingress billing contracts: family-9 report
+kind 2 and l8-public-ingress-v1, ten-field public rows, exact HTTP DATA/L4 completed
+byte quantities, immutable Network/Organization payer and source-qualified billing
+lifetimes. Add separate signed family-7 public-ingress-billing complete sets,
+route commitments, historical joins, canonical aggregation keys, behavioural
+capability negotiation and independent producer/rejection vectors. Preserve all
+existing fixture bytes and the existing family registry, public-edge, private,
+relay and M6 encodings. No production activation, tag or release publication.
+
+The new exhaustive enum members require a 0.x minor per the versioning policy.
+The independent Snapshot v2 branch prepares 0.15.0-rc.0: reconcile the release
+number, workspace/lock metadata and changelog when combining
+changes; neither feature depends on the other. The ServiceRef and Snapshot codecs
+are unchanged here. Deploy the receiver before public producers and qualify each
+peer's behavioural capability and authenticated profile catalogue.
+
+Verification: full `just qa` passed on the isolated implementation checkout,
+including 661 workspace tests, doctests/docs, vectors and static/semver checks.
+Three executable support probes fail on unchanged main and pass on this contract.
+The old-peer probe passes 16 rejection/no-application checks. Add 77 independent
+vectors; all 54 pre-existing fixture files remain byte-identical.
+
 ## 2026-11-12 15:00 [release]
 
 Prepare 0.14.0 with the relay component report contract `ComponentReport`: the

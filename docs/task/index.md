@@ -243,3 +243,5 @@ Each task is a single line linking to its detail file. All detailed information 
 - [-] [**20261111-1309-private-account-record Define authenticated private ordinary NodeRecord submission**](20261111-1309-private-account-record.md) `P1`
 - [x] [**20261112-0100-gateway-report-build-capabilities Carry build capabilities in gateway reports**](20261112-0100-gateway-report-build-capabilities.md) `P1`
 - [x] [**20261112-1500-relay-component-report Relay component report contract**](20261112-1500-relay-component-report.md) `P1`
+
+- [x] [**20261115-0338-public-ingress-usage-contract Public ingress usage contract**](20261115-0338-public-ingress-usage-contract.md) `P1`

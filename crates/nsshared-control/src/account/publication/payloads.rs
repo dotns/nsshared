@@ -223,3 +223,27 @@ impl PublicationEvent<'_> {
         Ok(())
     }
 }
+
+impl PublicationEvent<'_> {
+    /// Decodes the separate family-7 billing kind and joins all signed envelope facts.
+    /// Other kinds and empty carrier withdrawals return None; this grants no traffic authority.
+    /// # Errors
+    /// Refuses malformed bindings, mismatched scope/version or failed positive fetches.
+    pub fn decode_public_ingress_billing_payload(
+        &self,
+    ) -> Result<Option<crate::account::edge::PublicIngressBillingPublication>, PublicationError>
+    {
+        let content = self.content();
+        if (content.key.family, content.key.kind) != (7, "public-ingress-billing")
+            || content.payload.is_empty()
+        {
+            return Ok(None);
+        }
+        let value = crate::account::edge::PublicIngressBillingPublication::decode(content.payload)
+            .map_err(|_| PublicationError::Field)?;
+        value
+            .validate_publication(content)
+            .map_err(|_| PublicationError::Scope)?;
+        Ok(Some(value))
+    }
+}

@@ -53,6 +53,7 @@ pub struct PublicationSubscriptionRequest {
     /// Sorted unique enrollment-syntax declarations, never grants.
     pub capabilities: Vec<String>,
     /// Sorted unique scope indices requesting family 7 public-edge content.
+    /// With public_ingress_usage_v1 these also opt into its separate billing kind.
     pub public_ingress: Vec<u32>,
     /// Caller-supplied nonzero restart identity; uniqueness is external.
     pub boot_nonce: [u8; 16],
@@ -67,6 +68,18 @@ pub struct PublicationSubscriptionRequest {
 }
 
 impl PublicationSubscriptionRequest {
+    /// Tests explicit scope opt-in and behavioral public billing capability together.
+    /// The producer must still independently authorize this gateway and source scope.
+    #[must_use]
+    pub fn requests_public_ingress_billing(&self, scope_index: u32) -> bool {
+        usize::try_from(scope_index).is_ok_and(|i| i < self.scopes.len())
+            && self.public_ingress.contains(&scope_index)
+            && self
+                .capabilities
+                .iter()
+                .any(|c| c == crate::account::usage::PUBLIC_INGRESS_USAGE_CAPABILITY)
+    }
+
     fn validate(&self) -> Result<(), ExchangeError> {
         require(self.scopes.len() <= MAX_SUBSCRIPTION_SCOPES)?;
         require(ascending(&self.scopes))?;

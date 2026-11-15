@@ -420,6 +420,7 @@ pub fn decide_publication<'a>(
         || event.decode_subnet_payload().is_err()
         || event.decode_provider_mapping_payload().is_err()
         || event.decode_exit_readiness_payload().is_err()
+        || event.decode_public_ingress_billing_payload().is_err()
     {
         return PublicationDecision::Refused(PublicationError::Field);
     }

@@ -17,6 +17,13 @@ shortest integer and length heads, no tags and no trailing bytes, following the
 bounded to 1 MiB. Gateway and relay credential, sequence and spool custody are
 independent.
 
+## Clientless public usage
+
+The additive [public ingress billing contract](public-ingress-billing.md) owns
+profile `l8-public-ingress-v1`, report kind 2, clientless rows, exact HTTP/L4 byte
+boundaries and immutable Network/Organization billing bindings. Existing kinds,
+profiles and units below retain their original encodings and meanings.
+
 ## Service usage unit
 
 The version-1 service usage unit (`ServiceUsage`) is the nine-field CBOR array
@@ -158,9 +165,10 @@ and requires repair, never a guessed class or service conversion.
 | --- | --- | --- | --- |
 | 0 | `Service` | `l8-completed-io-v1` | service rows |
 | 1 | `Relay` | `l8-relay-data-v1` | byte strings of canonical `RelayUsage` |
+| 2 | `PublicIngress` | `l8-public-ingress-v1` | [clientless public rows](public-ingress-billing.md) |
 
 Profiles are exact and never interchangeable (`UsageRows::Service`,
-`UsageRows::Relay`). Each report part carries exactly one quantity family.
+`UsageRows::Relay`, `UsageRows::PublicIngress`). Each report part carries exactly one quantity family.
 
 ### Service rows
 
@@ -253,7 +261,9 @@ The canonical seal is an eight-element CBOR array:
 parts = [[incarnation, profile, sequence, part_index, part_digest], ...]
 ```
 
-The schema is 1, family is 9 and kind is 2 (usage reports use kinds 0 and 1).
+The schema is 1, family is 9 and kind is 2. The confidential session's eight-field seal is distinct from the
+twelve-field usage report (including public report kind 2); exact arities and
+separate transport operations prevent reinterpretation.
 Issuer and recipient are validated full 32-byte identity keys in
 `ParticipantRosterScope`. Owner generation is a positive u64 from retained
 participant custody, delivered by the pair-bound version 2 `Enrolled` or
@@ -265,8 +275,8 @@ signed roster. A part contains the original 16-byte `ReporterIncarnation`, exact
 and original 32-byte usage part digest. No field substitutes current attribution
 for historical attribution. Parts are strictly increasing by the tuple
 (incarnation bytes, profile UTF-8 bytes, sequence, part_index); duplicate keys are
-refused even when their digests differ. Both existing quantity profile identifiers
-are encoded unchanged; consumers verify each reference against historical receipts.
+refused even when their digests differ. Existing quantity profile identifiers are encoded unchanged; the additive public
+profile can also name retained public report parts, and consumers verify each reference against historical receipts.
 
 At most 8,192 parts and 1,048,576 total encoded bytes are accepted. Decoding checks
 array bounds before collecting parts, requires exact widths and arities, rejects
@@ -325,9 +335,9 @@ The contract itself performs no authentication, storage, cleanup or consumer cha
 ### Payloads
 
 `UsageProfilePublication` is `[1, reporter, profiles]`. Reporter is the existing
-validated full 32-byte IdentityKey. Profiles is a nonempty array of at most two
-existing `UsageProfile` text identifiers, strictly increasing by UTF-8 bytes:
-`l8-completed-io-v1`, `l8-relay-data-v1`. Each identifier references its entire
+validated full 32-byte IdentityKey. Profiles is a nonempty array of at most three
+`UsageProfile` text identifiers, strictly increasing by UTF-8 bytes:
+`l8-completed-io-v1`, `l8-public-ingress-v1`, `l8-relay-data-v1`. Each identifier references its entire
 quantity, operation, direction and parameter definition in this specification and
 introduces no overrides. No units, batching policies, incarnations, sequence
 domains, custody or historical ownership change.
