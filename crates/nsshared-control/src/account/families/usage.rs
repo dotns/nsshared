@@ -20,3 +20,8 @@ pub use service::{BatchLossWindow, ServiceBoundary, ServiceDirection, ServiceUsa
 pub use retention::{
     RetentionError, RetentionOutcome, RetentionPart, RetentionSeal, RetentionSealAck,
 };
+
+pub(in crate::account) mod public_ingress;
+pub use public_ingress::{
+    PUBLIC_INGRESS_USAGE_CAPABILITY, PublicIngressQuantity, PublicIngressUsageRow,
+};

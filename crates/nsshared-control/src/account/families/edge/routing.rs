@@ -198,30 +198,7 @@ impl PublicEdge {
                             && Some(&v.reference) == route.headers.keyset_ref.as_ref()
                     }))?;
                 }
-                out.array(13).text(&route.id);
-                if let Some(name) = &route.name {
-                    out.text(name);
-                } else {
-                    out.null();
-                }
-                write_texts(&mut out, &route.aliases, hostname)?;
-                write_texts(&mut out, &route.domains, hostname)?;
-                write_reference(&mut out, &route.service)?;
-                if let Some(backend) = route.backend {
-                    out.bytes(backend.as_bytes());
-                } else {
-                    out.null();
-                }
-                out.uint(route.protocol as u64)
-                    .uint(u64::from(route.public_port))
-                    .uint(u64::from(route.virtual_port));
-                out.bytes(&route.policy.canonical()?)
-                    .bytes(&route.headers.canonical()?)
-                    .array(route.dependencies.len());
-                for value in &route.dependencies {
-                    value.write(&mut out)?;
-                }
-                route.options.write(&mut out)?;
+                route.write(&mut out)?;
             }
         }
         bounded(out.into_bytes())
@@ -653,5 +630,35 @@ impl EdgeRouteOptions {
             source_ip,
             audit_metadata,
         })
+    }
+}
+
+impl EdgeRoute {
+    pub(in crate::account) fn write(&self, out: &mut CborWriter) -> Result<(), AccountError> {
+        out.array(13).text(&self.id);
+        if let Some(name) = &self.name {
+            out.text(name);
+        } else {
+            out.null();
+        }
+        write_texts(out, &self.aliases, hostname)?;
+        write_texts(out, &self.domains, hostname)?;
+        write_reference(out, &self.service)?;
+        if let Some(backend) = self.backend {
+            out.bytes(backend.as_bytes());
+        } else {
+            out.null();
+        }
+        out.uint(self.protocol as u64)
+            .uint(u64::from(self.public_port))
+            .uint(u64::from(self.virtual_port));
+        out.bytes(&self.policy.canonical()?)
+            .bytes(&self.headers.canonical()?)
+            .array(self.dependencies.len());
+        for value in &self.dependencies {
+            value.write(out)?;
+        }
+        self.options.write(out)?;
+        Ok(())
     }
 }
