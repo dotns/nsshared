@@ -31,6 +31,9 @@ pub enum UsageError {
     /// Captured service ownership differs from the historical grant.
     #[error("historical service grant mismatch")]
     HistoricalGrant,
+    /// Captured public ownership differs from retained immutable billing history.
+    #[error("historical public billing binding mismatch")]
+    HistoricalBinding,
     /// Historical relay mapping is unavailable or inconsistent; repair is required.
     #[error("unknown historical relay mapping")]
     UnknownMapping,
@@ -59,6 +62,8 @@ pub enum UsageProfile {
     Service,
     /// Whole encoded accepted DATA bytes.
     Relay,
+    /// Clientless public HTTP body and L4 completed bytes.
+    PublicIngress,
 }
 
 impl UsageProfile {
@@ -68,6 +73,15 @@ impl UsageProfile {
         match self {
             Self::Service => "l8-completed-io-v1",
             Self::Relay => "l8-relay-data-v1",
+            Self::PublicIngress => "l8-public-ingress-v1",
+        }
+    }
+
+    pub(in crate::account) const fn kind(self) -> u64 {
+        match self {
+            Self::Service => 0,
+            Self::Relay => 1,
+            Self::PublicIngress => 2,
         }
     }
 
@@ -75,6 +89,7 @@ impl UsageProfile {
         match input.text_up_to(32)? {
             "l8-completed-io-v1" => Ok(Self::Service),
             "l8-relay-data-v1" => Ok(Self::Relay),
+            "l8-public-ingress-v1" => Ok(Self::PublicIngress),
             _ => Err(UsageError::Field),
         }
     }
@@ -189,6 +204,8 @@ pub enum UsageRows {
     Service(Vec<ServiceUsageRow>),
     /// Accepted relay ingress DATA with captured roster attribution.
     Relay(Vec<RelayUsage>),
+    /// Clientless public quantities with retained route billing bindings.
+    PublicIngress(Vec<crate::account::usage::PublicIngressUsageRow>),
 }
 
 /// A complete immutable part. Authentication and durable custody remain caller-owned.
@@ -235,6 +252,16 @@ impl UsageReport {
                 }
                 rows.len()
             }
+            UsageRows::PublicIngress(rows) => {
+                field(self.profile == UsageProfile::PublicIngress)?;
+                for row in rows {
+                    row.canonical()?;
+                    if row.quantity.reporter != self.incarnation || row.gateway != self.reporter {
+                        return Err(UsageError::Scope);
+                    }
+                }
+                rows.len()
+            }
             UsageRows::Relay(rows) => {
                 field(self.profile == UsageProfile::Relay)?;
                 for row in rows {
@@ -258,7 +285,7 @@ impl UsageReport {
         out.array(if include_digest { 12 } else { 11 })
             .uint(SCHEMA)
             .uint(9)
-            .uint(u64::from(self.profile == UsageProfile::Relay))
+            .uint(self.profile.kind())
             .bytes(self.reporter.as_bytes())
             .bytes(&self.incarnation.0)
             .text(self.profile.as_str())
@@ -273,6 +300,12 @@ impl UsageReport {
         }
         match &self.rows {
             UsageRows::Service(rows) => {
+                out.array(rows.len());
+                for row in rows {
+                    row.write(&mut out)?;
+                }
+            }
+            UsageRows::PublicIngress(rows) => {
                 out.array(rows.len());
                 for row in rows {
                     row.write(&mut out)?;
@@ -321,7 +354,7 @@ impl UsageReport {
         let reporter = identity(&mut input)?;
         let incarnation = ReporterIncarnation(input.fixed_bytes()?);
         let profile = UsageProfile::read(&mut input)?;
-        field(kind == u64::from(profile == UsageProfile::Relay))?;
+        field(kind == profile.kind())?;
         let sequence = input.uint()?;
         input.array(2)?;
         let start_unix = input.uint()?;
@@ -334,6 +367,11 @@ impl UsageReport {
             UsageProfile::Service => UsageRows::Service(
                 (0..count)
                     .map(|_| ServiceUsageRow::read(&mut input))
+                    .collect::<Result<_, _>>()?,
+            ),
+            UsageProfile::PublicIngress => UsageRows::PublicIngress(
+                (0..count)
+                    .map(|_| crate::account::usage::PublicIngressUsageRow::read(&mut input))
                     .collect::<Result<_, _>>()?,
             ),
             UsageProfile::Relay => UsageRows::Relay(

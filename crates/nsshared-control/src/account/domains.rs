@@ -36,3 +36,6 @@ pub const EXIT_GRANT_DIGEST_DOMAIN: &[u8] = b"ns-exit-grant-v1\0";
 pub const EXIT_CONTEXT_DIGEST_DOMAIN: &[u8] = b"ns-exit-context-v1\0";
 /// Installation observation SHA-256 domain, including the zero separator.
 pub const EXIT_OBSERVATION_DIGEST_DOMAIN: &[u8] = b"ns-exit-observation-v1\0";
+
+/// Complete public route facts and source lifetime, for service::domain_digest.
+pub const PUBLIC_INGRESS_ROUTE_DOMAIN: &str = "ns.usage.public-ingress-route.v1";
