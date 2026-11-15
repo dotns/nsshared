@@ -122,6 +122,11 @@ impl<'a> SourcePublication<'a> {
         {
             return Err(SourceError::Authority);
         }
+        if let Some(billing) = event.decode_public_ingress_billing_payload()? {
+            billing
+                .validate_source(current)
+                .map_err(|_| SourceError::Authority)?;
+        }
         match (key.family, key.kind) {
             (4, "exit-grants" | "subnet-routes" | "provider-mappings" | "exit-readiness")
                 if key.scope != "nodes" || current.source_node != current.recipient =>
