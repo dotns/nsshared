@@ -198,3 +198,5 @@ Each plan is a single line linking to its detail file. All detailed information 
 - [-] [**20261111-1309-private-account-record Define authenticated private ordinary NodeRecord submission**](20261111-1309-private-account-record.md) `2026-11-11`
 - [x] [**20261112-0100-gateway-report-build-capabilities Gateway report build capabilities**](20261112-0100-gateway-report-build-capabilities.md) `2026-11-12`
 - [x] [**20261112-1500-relay-component-report Relay component report contract**](20261112-1500-relay-component-report.md) `2026-11-12`
+
+- [x] [**20261115-0338-public-ingress-usage-contract Public ingress usage contract**](20261115-0338-public-ingress-usage-contract.md) `2026-11-15`

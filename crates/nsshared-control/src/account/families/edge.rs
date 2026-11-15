@@ -24,3 +24,9 @@ pub use routing::{
     EdgeProtocol, EdgeRealm, EdgeRoute, EdgeRouteOptions, EdgeSourceIp, EdgeTransport,
     EdgeUpstreamTls, PublicEdge,
 };
+
+pub(in crate::account) mod billing;
+pub use billing::{
+    PUBLIC_INGRESS_ROUTE_DOMAIN, PublicIngressBillingBinding, PublicIngressBillingIncarnation,
+    PublicIngressBillingPublication, PublicIngressPayer, public_ingress_route_commitment,
+};

@@ -81,6 +81,14 @@ signature rules every family shares; every signed contract builds its signing
 input and verifies with the same domain-separated strict Ed25519 rule. The
 specifications are in [docs/spec](spec/README.md).
 
+The additive public ingress contract pairs source-qualified family-7 billing
+bindings with clientless family-9 profile `l8-public-ingress-v1` (kind 2).
+Network/Organization payers and route billing lifetimes are immutable; complete
+route/source commitments exclude publication refreshes. Behavioral capability
+`public_ingress_usage_v1` and an authenticated receiver catalogue qualify adoption.
+The contract preserves existing encodings and adds no runtime forwarding, meter
+or receipt store. See [public ingress billing](spec/account/public-ingress-billing.md).
+
 ## Examples
 
 `examples/` holds mock crates: libraries (with a binary) for ns development

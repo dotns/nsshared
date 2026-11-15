@@ -19,7 +19,7 @@ pub struct UsageProfilePublication {
 
 impl UsageProfilePublication {
     fn validate(&self) -> Result<(), AccountError> {
-        require(!self.profiles.is_empty() && self.profiles.len() <= 2)?;
+        require(!self.profiles.is_empty() && self.profiles.len() <= 3)?;
         require(ascending_by(&self.profiles, |value| value.as_str()))
     }
 
@@ -45,7 +45,7 @@ impl UsageProfilePublication {
     pub fn decode(bytes: &[u8]) -> Result<Self, AccountError> {
         let mut input = reader(bytes, 3)?;
         let reporter = identity(&mut input)?;
-        let count = input.array_up_to(2)?;
+        let count = input.array_up_to(3)?;
         let mut profiles = Vec::with_capacity(count);
         for _ in 0..count {
             profiles.push(UsageProfile::read(&mut input).map_err(|_| AccountError::Field)?);
@@ -54,6 +54,22 @@ impl UsageProfilePublication {
         let value = Self { reporter, profiles };
         value.validate()?;
         Ok(value)
+    }
+
+    /// Checks independent producer declaration and receiver catalogue support.
+    /// The caller must authenticate both inputs and authorize the gateway first.
+    /// # Errors
+    /// Refuses malformed catalogues or a different reporter.
+    pub fn supports_public_ingress(
+        &self,
+        reporter: IdentityKey,
+        capabilities: &[String],
+    ) -> Result<bool, AccountError> {
+        self.validate_reporter(reporter)?;
+        Ok(self.profiles.contains(&UsageProfile::PublicIngress)
+            && capabilities
+                .iter()
+                .any(|c| c == crate::account::usage::PUBLIC_INGRESS_USAGE_CAPABILITY))
     }
 
     /// Compares against the caller's independently accepted reporter identity.

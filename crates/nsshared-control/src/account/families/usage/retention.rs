@@ -80,6 +80,7 @@ impl RetentionPart {
             profile: match input.text_up_to(32)? {
                 "l8-completed-io-v1" => UsageProfile::Service,
                 "l8-relay-data-v1" => UsageProfile::Relay,
+                "l8-public-ingress-v1" => UsageProfile::PublicIngress,
                 _ => return Err(AccountError::Field.into()),
             },
             sequence: input.uint()?,

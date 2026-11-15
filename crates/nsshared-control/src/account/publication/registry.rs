@@ -189,6 +189,12 @@ impl FamilyRegistry {
     /// The canonical family registry retains each family's primary publication.
     #[must_use]
     pub fn replacement(self, family: u64, kind: &str) -> Option<ReplacementRule> {
+        if (family, kind) == (7, "public-ingress-billing") {
+            return Some(ReplacementRule {
+                publication: "public-ingress-billing",
+                clears: "billing-bindings",
+            });
+        }
         if (family, kind) == (4, "exit-readiness") {
             return Some(ReplacementRule {
                 publication: "exit-readiness",
@@ -266,6 +272,7 @@ pub fn publication_channel(family: u64, kind: &str) -> Option<PublicationChannel
         (1, "own-node")
         | (6, "resource-authority")
         | (7, "public-edge")
+        | (7, "public-ingress-billing")
         | (8, "identity-classes")
         | (9, "usage-profile")
         | (10, "node-control-profile")
