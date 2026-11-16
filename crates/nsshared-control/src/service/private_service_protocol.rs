@@ -53,7 +53,7 @@ impl VersionedReportContent {
             .any(|(key, value)| key == "floor_version" && *value == Value::UInt(2))
         {
             return Ok(Self {
-                floor: FloorContent::decode(input)?,
+                floor: FloorContent::from_canonical_value(input, &value)?,
                 private_service_protocols: vec![],
             });
         }

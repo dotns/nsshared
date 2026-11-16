@@ -109,7 +109,11 @@ impl FloorContent {
     /// Refuses unknown versions, malformed input and noncanonical or invalid floors.
     pub fn decode(input: &[u8]) -> Result<Self, ContractError> {
         let value = decode_canonical(input)?;
-        let Value::Map(fields) = &value else {
+        Self::from_canonical_value(input, &value)
+    }
+
+    pub(super) fn from_canonical_value(input: &[u8], value: &Value) -> Result<Self, ContractError> {
+        let Value::Map(fields) = value else {
             return Err(ContractError::InvalidField);
         };
         if !fields.iter().any(|(key, _)| key == "floor_version") {
@@ -121,7 +125,7 @@ impl FloorContent {
         }
         size(input)?;
         let fields = exact_map(
-            &value,
+            value,
             &["floor_version", "report", "metadata", "exit_profiles"],
         )?;
         if unsigned(field(fields, "floor_version")?)? != 1 {
