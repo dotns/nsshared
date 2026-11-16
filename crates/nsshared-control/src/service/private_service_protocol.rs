@@ -9,11 +9,12 @@ use super::floor::{array, bounded, ordered, size, tuple};
 use super::{ContractError, Digest, FloorContent, domain_digest};
 
 /// Signed server feature for accepting and durably reading Floor v2 reports.
-pub const APPLICATION_PROTOCOLS_CAPABILITY: &str = "service_control.application_protocols.v1";
+pub const PRIVATE_SERVICE_PROTOCOLS_CAPABILITY: &str =
+    "service_control.private_service_protocols.v1";
 
 /// An explicit application type attached to a declaration in the same report.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ApplicationProtocol {
+pub struct PrivateServiceProtocol {
     /// Exact declaration key in this report.
     pub reference: String,
     /// Lowercase protocol identifier, including types unknown to this consumer.
@@ -26,7 +27,7 @@ pub struct VersionedReportContent {
     /// Existing report and any Gateway extensions.
     pub floor: FloorContent,
     /// Explicit application types sorted by declaration key.
-    pub application_protocols: Vec<ApplicationProtocol>,
+    pub private_service_protocols: Vec<PrivateServiceProtocol>,
 }
 
 impl VersionedReportContent {
@@ -35,7 +36,7 @@ impl VersionedReportContent {
     /// # Errors
     /// Returns an error for invalid floor content or application metadata.
     pub fn canonical(&self) -> Result<(Vec<u8>, Digest), ContractError> {
-        canonical_report(&self.floor, &self.application_protocols)
+        canonical_report(&self.floor, &self.private_service_protocols)
     }
 
     /// Decodes a legacy report, Floor v1, or Floor v2 with explicit application types.
@@ -53,20 +54,23 @@ impl VersionedReportContent {
         {
             return Ok(Self {
                 floor: FloorContent::decode(input)?,
-                application_protocols: vec![],
+                private_service_protocols: vec![],
             });
         }
         size(input)?;
-        let fields = exact_map(&value, &["floor_version", "floor", "application_protocols"])?;
+        let fields = exact_map(
+            &value,
+            &["floor_version", "floor", "private_service_protocols"],
+        )?;
         let Value::Bytes(floor) = field(fields, "floor")? else {
             return Err(ContractError::InvalidField);
         };
         let floor = FloorContent::decode(floor)?;
-        let application_protocols = array(field(fields, "application_protocols")?)?
+        let private_service_protocols = array(field(fields, "private_service_protocols")?)?
             .iter()
             .map(|value| {
                 let pair = tuple(value, 2)?;
-                Ok(ApplicationProtocol {
+                Ok(PrivateServiceProtocol {
                     reference: text(&pair[0])?.into(),
                     protocol: text(&pair[1])?.into(),
                 })
@@ -74,7 +78,7 @@ impl VersionedReportContent {
             .collect::<Result<_, ContractError>>()?;
         let report = Self {
             floor,
-            application_protocols,
+            private_service_protocols,
         };
         if report.canonical()?.0 != input {
             return Err(ContractError::InvalidEncoding);
@@ -85,22 +89,22 @@ impl VersionedReportContent {
 
 pub(super) fn canonical_report(
     floor: &FloorContent,
-    application_protocols: &[ApplicationProtocol],
+    private_service_protocols: &[PrivateServiceProtocol],
 ) -> Result<(Vec<u8>, Digest), ContractError> {
     let (bytes, digest) = floor.canonical()?;
-    if application_protocols.is_empty() {
+    if private_service_protocols.is_empty() {
         return Ok((bytes, digest));
     }
 
     bounded(floor.report.declarations.len())?;
-    ordered(application_protocols, |item| &item.reference)?;
+    ordered(private_service_protocols, |item| &item.reference)?;
     let declarations = floor
         .report
         .declarations
         .iter()
         .map(|declaration| (&declaration.declaration_key, declaration.protocols))
         .collect::<BTreeMap<_, _>>();
-    let entries = application_protocols
+    let entries = private_service_protocols
         .iter()
         .map(|item| {
             let protocol = item.protocol.as_str();
@@ -122,7 +126,7 @@ pub(super) fn canonical_report(
     let encoded = encode_canonical(&map(vec![
         ("floor_version", Value::UInt(2)),
         ("floor", Value::Bytes(bytes)),
-        ("application_protocols", Value::Array(entries)),
+        ("private_service_protocols", Value::Array(entries)),
     ]))?;
     size(&encoded)?;
     let digest = domain_digest("ns.service.floor.v2", &encoded);
