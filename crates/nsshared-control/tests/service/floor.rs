@@ -493,3 +493,27 @@ fn private_service_protocols_reject_invalid_tokens_and_bindings() {
     content.floor.report.declarations[0].protocols.udp = true;
     assert!(content.canonical().is_err());
 }
+
+#[test]
+fn versioned_report_refuses_unknown_formats_and_noncanonical_empty_extension() {
+    use nsshared_codec::cbor::value::{Value, decode_canonical, encode_canonical};
+    use nsshared_control::service::VersionedReportContent;
+
+    let Value::Map(fields) = decode_canonical(&vector_bytes("protocol_floor_cbor")).unwrap() else {
+        unreachable!()
+    };
+    for (field, replacement) in [
+        ("floor_version", Value::UInt(3)),
+        ("private_service_protocols", Value::Array(vec![])),
+        ("unexpected", Value::Null),
+    ] {
+        let mut changed = fields.clone();
+        if let Some((_, value)) = changed.iter_mut().find(|(key, _)| key == field) {
+            *value = replacement;
+        } else {
+            changed.push((field.into(), replacement));
+        }
+        let encoded = encode_canonical(&Value::Map(changed)).unwrap();
+        assert!(VersionedReportContent::decode(&encoded).is_err(), "{field}");
+    }
+}
