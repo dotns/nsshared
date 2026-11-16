@@ -236,7 +236,7 @@ fn invalid_programmatic_floor_is_refused() {
 
 #[test]
 fn authenticated_pending_floor_correlates_complete_digest() {
-    for key in ["signed", "signed_default"] {
+    for key in ["signed", "signed_default", "signed_protocol_floor"] {
         check_authenticated_pending_floor(key);
     }
 }
@@ -301,7 +301,11 @@ fn check_authenticated_pending_floor(key: &str) {
 
 #[test]
 fn floor_report_rejects_tampered_digest_scope_and_runtime() {
-    for key in ["message_cbor", "default_message_cbor"] {
+    for key in [
+        "message_cbor",
+        "default_message_cbor",
+        "protocol_message_cbor",
+    ] {
         check_tampered_floor(key);
     }
 }
@@ -402,6 +406,8 @@ fn private_service_protocols_round_trip_without_changing_the_legacy_floor() {
             protocol: "https".into(),
         });
     let (bytes, digest) = content.canonical().unwrap();
+    assert_eq!(bytes, vector_bytes("protocol_floor_cbor"));
+    assert_eq!(hex(&digest), vectors()["protocol_floor_sha256"]);
     assert_eq!(VersionedReportContent::decode(&bytes).unwrap(), content);
     assert!(FloorContent::decode(&bytes).is_err());
     assert_ne!(digest, floor.canonical().unwrap().1);
@@ -415,6 +421,7 @@ fn private_service_protocols_round_trip_without_changing_the_legacy_floor() {
         .with_private_service_protocols(content.private_service_protocols.clone())
         .unwrap();
     let wire = request.encode().unwrap();
+    assert_eq!(wire, vector_bytes("protocol_message_cbor"));
     assert_eq!(FloorReportMessage::decode(&wire).unwrap(), request);
     assert_eq!(
         request.private_service_protocols(),
