@@ -384,3 +384,103 @@ fn typed_floor_errors_have_valid_wire_codes() {
         assert_eq!(Message::decode(&encoded).unwrap(), reply);
     }
 }
+
+#[test]
+fn application_types_round_trip_without_changing_the_legacy_floor() {
+    use nsshared_control::service::{ApplicationProtocol, VersionedReportContent};
+
+    let floor = sample();
+    let mut content = VersionedReportContent {
+        floor: floor.clone(),
+        application_protocols: vec![],
+    };
+    assert_eq!(content.canonical().unwrap(), floor.canonical().unwrap());
+    content.application_protocols.push(ApplicationProtocol {
+        reference: "alpha".into(),
+        protocol: "https".into(),
+    });
+    let (bytes, digest) = content.canonical().unwrap();
+    assert_eq!(VersionedReportContent::decode(&bytes).unwrap(), content);
+    assert!(FloorContent::decode(&bytes).is_err());
+    assert_ne!(digest, floor.canonical().unwrap().1);
+
+    let original = FloorReportMessage::decode(&vector_bytes("message_cbor")).unwrap();
+    let request = original
+        .context()
+        .clone()
+        .with_floor(floor.metadata, floor.exit_profiles)
+        .unwrap()
+        .with_application_protocols(content.application_protocols.clone())
+        .unwrap();
+    let wire = request.encode().unwrap();
+    assert_eq!(FloorReportMessage::decode(&wire).unwrap(), request);
+    assert_eq!(
+        request.application_protocols(),
+        &content.application_protocols
+    );
+    assert!(Message::decode(&wire).is_err());
+
+    content.application_protocols[0].protocol = "future-service2".into();
+    let unknown = content.canonical().unwrap();
+    assert_ne!(unknown.1, digest);
+    let mut reply = request.context().clone();
+    reply.body = MessageBody::ReportAccepted(ReportAccepted {
+        accepted_revision: request.report().report_revision,
+        report_digest: Some(digest),
+        bindings: vec![],
+    });
+    request.validate_accepted(&reply).unwrap();
+    let updated = request
+        .clone()
+        .with_application_protocols(content.application_protocols.clone())
+        .unwrap();
+    assert_eq!(
+        updated.validate_accepted(&reply),
+        Err(ContractError::DigestConflict)
+    );
+
+    // Alter only the embedded token, leaving the original request digest intact.
+    let mut tampered = wire.clone();
+    let at = tampered
+        .windows(5)
+        .position(|bytes| bytes == b"https")
+        .unwrap();
+    tampered[at + 4] = b'2';
+    assert_eq!(
+        FloorReportMessage::decode(&tampered),
+        Err(ContractError::DigestConflict)
+    );
+
+    assert_eq!(VersionedReportContent::decode(&unknown.0).unwrap(), content);
+}
+
+#[test]
+fn application_types_reject_invalid_tokens_and_bindings() {
+    use nsshared_control::service::{ApplicationProtocol, VersionedReportContent};
+
+    let mut content = VersionedReportContent {
+        floor: sample(),
+        application_protocols: vec![ApplicationProtocol {
+            reference: "alpha".into(),
+            protocol: "http".into(),
+        }],
+    };
+    for invalid in ["", "HTTPS", "h--t", "http-", "1proto", "h/2", "hé"] {
+        content.application_protocols[0].protocol = invalid.into();
+        assert!(content.canonical().is_err(), "{invalid}");
+    }
+    content.application_protocols[0].protocol = "a".repeat(64);
+    assert!(content.canonical().is_err());
+    content.application_protocols[0].protocol = "http".into();
+    content.application_protocols[0].reference = "missing".into();
+    assert!(content.canonical().is_err());
+    content.application_protocols[0].reference = "alpha".into();
+    content
+        .application_protocols
+        .push(content.application_protocols[0].clone());
+    assert!(content.canonical().is_err());
+    content.application_protocols.pop();
+    content.floor.report.declarations[0].protocols.tcp = false;
+    content.floor.report.declarations[0].protocols.udp = true;
+    assert!(content.canonical().is_err());
+}
