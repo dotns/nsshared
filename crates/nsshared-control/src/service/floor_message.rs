@@ -2,11 +2,11 @@
 
 use nsshared_codec::cbor::value::Value;
 
-use super::application_protocol::canonical_report;
 use super::contract::{Envelope, bytes, exact_map, field, map, unsigned};
+use super::private_service_protocol::canonical_report;
 use super::{
-    ApplicationProtocol, ContractError, FloorContent, FloorExitProfile, FloorMetadata, Message,
-    MessageBody, VersionedReportContent,
+    ContractError, FloorContent, FloorExitProfile, FloorMetadata, Message, MessageBody,
+    PrivateServiceProtocol, VersionedReportContent,
 };
 
 /// Versioned content body for the existing ReportReplace wire operation.
@@ -25,7 +25,7 @@ pub struct FloorReportReplace {
 pub struct FloorReportMessage {
     message: Message,
     report: FloorReportReplace,
-    application_protocols: Vec<ApplicationProtocol>,
+    private_service_protocols: Vec<PrivateServiceProtocol>,
 }
 
 impl Message {
@@ -51,7 +51,7 @@ impl Message {
         let result = FloorReportMessage {
             message: self,
             report,
-            application_protocols: vec![],
+            private_service_protocols: vec![],
         };
         result.encode()?;
         Ok(result)
@@ -63,23 +63,23 @@ impl FloorReportMessage {
     ///
     /// # Errors
     /// Refuses malformed types, invalid declaration references and invalid ordering.
-    pub fn with_application_protocols(
+    pub fn with_private_service_protocols(
         mut self,
-        application_protocols: Vec<ApplicationProtocol>,
+        private_service_protocols: Vec<PrivateServiceProtocol>,
     ) -> Result<Self, ContractError> {
-        canonical_report(&self.report.report, &application_protocols)?;
-        self.application_protocols = application_protocols;
+        canonical_report(&self.report.report, &private_service_protocols)?;
+        self.private_service_protocols = private_service_protocols;
         Ok(self)
     }
 
     /// Explicit application metadata authenticated with the rest of the report.
     #[must_use]
-    pub fn application_protocols(&self) -> &[ApplicationProtocol] {
-        &self.application_protocols
+    pub fn private_service_protocols(&self) -> &[PrivateServiceProtocol] {
+        &self.private_service_protocols
     }
 
     /// Report revision and existing floor fields.
-    /// Application types are available through [Self::application_protocols].
+    /// Application types are available through [Self::private_service_protocols].
     #[must_use]
     pub const fn report(&self) -> &FloorReportReplace {
         &self.report
@@ -97,7 +97,8 @@ impl FloorReportMessage {
     /// Refuses invalid floor content, scope or Node runtime fence.
     pub fn encode(&self) -> Result<Vec<u8>, ContractError> {
         let mut raw = Envelope::decode(&self.message.encode()?)?;
-        let (content, digest) = canonical_report(&self.report.report, &self.application_protocols)?;
+        let (content, digest) =
+            canonical_report(&self.report.report, &self.private_service_protocols)?;
         raw.body = map(vec![
             ("report_revision", Value::UInt(self.report.report_revision)),
             ("report_digest", bytes(digest)),
@@ -123,7 +124,7 @@ impl FloorReportMessage {
         };
         let VersionedReportContent {
             floor,
-            application_protocols,
+            private_service_protocols,
         } = VersionedReportContent::decode(content)?;
         let report = FloorReportReplace {
             report_revision: unsigned(field(fields, "report_revision")?)?,
@@ -139,7 +140,7 @@ impl FloorReportMessage {
         Ok(Self {
             message,
             report,
-            application_protocols,
+            private_service_protocols,
         })
     }
 
@@ -163,7 +164,7 @@ impl FloorReportMessage {
             || request.session_seq != reply.session_seq
             || result.accepted_revision != self.report.report_revision
             || result.report_digest
-                != Some(canonical_report(&self.report.report, &self.application_protocols)?.1)
+                != Some(canonical_report(&self.report.report, &self.private_service_protocols)?.1)
         {
             return Err(ContractError::DigestConflict);
         }
