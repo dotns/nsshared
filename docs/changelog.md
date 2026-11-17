@@ -1,3 +1,10 @@
+## 2026-11-17 [release]
+
+Add Floor v2 complete reports with explicit private service protocols. The
+protocol metadata is keyed by declaration and covered by the report digest.
+Reports without this metadata retain their existing encodings. Upgrade
+receivers to support Floor v2 before enabling publishers to send it.
+
 ## 2026-11-15 [release]
 
 Prepare 0.15.0 for clientless public ingress billing contracts: family-9 report
