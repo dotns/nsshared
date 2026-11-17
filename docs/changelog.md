@@ -1,3 +1,14 @@
+## 2026-11-17 [fix]
+
+Correct the custody consumer transcript's directory bindings to use standard
+padded Base64, matching the existing directory producer and consumer. Regenerate
+the signed publication, directory reference, request/evidence digests, receipts
+and signed retry/failure transcripts. Add a regression using STANDARD decoding
+and the unchanged SignedDirectoryBinding decoder; validate the golden payload
+with the unchanged ns AccountRelayV2 decoder. The wire contract, public API and
+release version remain unchanged. Full just qa passes with six build jobs:
+680 workspace tests, 83 script tests, 3 doctests and all static/API gates.
+
 ## 2026-11-17 [feature]
 
 Prepare 0.16.1 with the additive authenticated relay custody report operation,
