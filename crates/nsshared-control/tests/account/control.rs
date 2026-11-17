@@ -10,3 +10,5 @@ mod runtime_declaration;
 mod service_control;
 
 mod node_record_report;
+
+mod relay_custody_report;

@@ -49,3 +49,6 @@ macro_rules! vector_fields {
         )))
     };
 }
+
+/// Reusable signed relay custody mock transcripts and rejection vectors.
+pub mod relay_custody;

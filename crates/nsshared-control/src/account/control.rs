@@ -87,3 +87,13 @@ pub use node_record_report::{
     MAX_NODE_RECORD_REPORT_BYTES, NodeRecordReportAccepted, NodeRecordReportRequest,
     node_record_report_digest,
 };
+
+pub(in crate::account) mod relay_custody_report;
+pub use relay_custody_report::{
+    MAX_RELAY_CUSTODY_BINDING_BYTES, MAX_RELAY_CUSTODY_BINDINGS, MAX_RELAY_CUSTODY_DIRECTORY_BYTES,
+    MAX_RELAY_CUSTODY_REPORT_BYTES, MAX_RELAY_CUSTODY_RESPONSE_BYTES, RELAY_CUSTODY_REPORT,
+    RELAY_PAYLOAD_CUSTODY_CAPABILITY, RelayCustodyCondition, RelayCustodyDirectory,
+    RelayCustodyReportAccepted, RelayCustodyReportFailure, RelayCustodyReportOutcome,
+    RelayCustodyReportReason, RelayCustodyReportRequest, RelayCustodyReportResponse,
+    RelayCustodySlot, RelayCustodyVersion, relay_custody_deadline, relay_custody_directory_digest,
+};

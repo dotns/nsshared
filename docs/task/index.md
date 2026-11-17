@@ -245,3 +245,7 @@ Each task is a single line linking to its detail file. All detailed information 
 - [x] [**20261112-1500-relay-component-report Relay component report contract**](20261112-1500-relay-component-report.md) `P1`
 
 - [x] [**20261115-0338-public-ingress-usage-contract Public ingress usage contract**](20261115-0338-public-ingress-usage-contract.md) `P1`
+
+- [x] [**20261117-1350-relay-custody-report Define relay custody acquisition contracts**](20261117-1350-relay-custody-report.md) `P1`
+
+- [x] [**20261117-1421-custody-binding-base64 Correct custody transcript binding encoding**](20261117-1421-custody-binding-base64.md) `P1`
