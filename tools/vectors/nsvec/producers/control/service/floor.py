@@ -16,6 +16,15 @@ def digest(content):
     return hashlib.sha256(b"ns.service.floor.v1\x00" + content).digest()
 
 
+def protocol_floor(floor, protocols):
+    encoded = cbor.encode_value({
+        "floor_version": 2,
+        "floor": cbor.encode_value(floor),
+        "private_service_protocols": protocols,
+    })
+    return encoded, hashlib.sha256(b"ns.service.floor.v2\x00" + encoded).digest()
+
+
 def document():
     floor = {
         "floor_version": 1,
@@ -73,16 +82,25 @@ def document():
     default_message = copy.deepcopy(message)
     default_message["body"] = dict(report_revision=3, report_digest=digest(default_encoded),
                                    report_content=default_encoded)
+    protocols = [["alpha", "https"]]
+    protocol_encoded, protocol_digest = protocol_floor(floor, protocols)
+    protocol_message = copy.deepcopy(message)
+    protocol_message["body"] = dict(report_revision=3, report_digest=protocol_digest,
+                                    report_content=protocol_encoded)
     return {"floor_cbor": encoded.hex(), "floor_sha256": digest(encoded).hex(),
             "message_cbor": cbor.encode_value(message).hex(), "invalid": invalid,
             "signed": signed_vectors(floor, message),
             "default_floor_cbor": default_encoded.hex(),
             "default_floor_sha256": digest(default_encoded).hex(),
             "default_message_cbor": cbor.encode_value(default_message).hex(),
-            "signed_default": signed_vectors(default, default_message)}
+            "signed_default": signed_vectors(default, default_message),
+            "protocol_floor_cbor": protocol_encoded.hex(),
+            "protocol_floor_sha256": protocol_digest.hex(),
+            "protocol_message_cbor": cbor.encode_value(protocol_message).hex(),
+            "signed_protocol_floor": signed_vectors(floor, message, protocols)}
 
 
-def signed_vectors(floor, message):
+def signed_vectors(floor, message, protocols=None):
     node = ed25519.public_key(bytes([1]) * 32)
     authority = ed25519.public_key(bytes([2]) * 32)
     floor = copy.deepcopy(floor)
@@ -90,12 +108,15 @@ def signed_vectors(floor, message):
     assert floor["report"].count(bytes(range(32))) == 1
     floor["report"] = floor["report"].replace(bytes(range(32)), node)
     content = cbor.encode_value(floor)
+    content_digest = digest(content)
+    if protocols is not None:
+        content, content_digest = protocol_floor(floor, protocols)
     request = copy.deepcopy(message)
     request["subject_identity"] = node
-    request["body"] = dict(report_revision=3, report_digest=digest(content), report_content=content)
+    request["body"] = dict(report_revision=3, report_digest=content_digest, report_content=content)
     response = copy.deepcopy(request)
     response["kind"] = "report.accepted"
-    response["body"] = dict(accepted_revision=3, report_digest=digest(content), bindings=[])
+    response["body"] = dict(accepted_revision=3, report_digest=content_digest, bindings=[])
 
     def signed(payload, response=False, nonce=9):
         content = cbor.encode([1, int(response), authority if response else node,

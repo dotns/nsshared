@@ -44,4 +44,5 @@ pub use snapshot::*;
 pub use nsshared_control::service::{
     ExitSelection, FloorContent, FloorExitProfile, FloorMetadata, FloorReportMessage,
     FloorReportReplace, MAX_FLOOR_BYTES, MAX_FLOOR_ITEMS, MAX_FLOOR_TEXT,
+    PRIVATE_SERVICE_PROTOCOLS_CAPABILITY, PrivateServiceProtocol, VersionedReportContent,
 };

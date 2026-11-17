@@ -1,7 +1,8 @@
 # Versioned M6 whole-floor reports
 
-The gateway's validated local floor produces plain TCP/UDP declarations,
-declaration metadata and Default or explicit-CIDR Exit profiles. Accepted Node custody
+The publisher's validated local floor produces plain TCP/UDP declarations, with
+optional private service protocols. Gateways can also report declaration metadata
+and Default or explicit-CIDR Exit profiles. Accepted Node custody
 supplies publisher/NSD/Network scope. Its current Node runtime supplies the
 runtime generation and identifier. The existing authenticated M6
 `service.control.v1` carrier transports `report.replace`; this extension adds
@@ -12,15 +13,17 @@ neither another operation nor another authority source.
 `ReportContent`, `ReportReplace` and declaration encodings are unchanged,
 including their existing struct-literal construction. `FloorContent` is additive.
 `Message::with_floor` adapts an existing `ReportReplace` message into a
-`FloorReportMessage` whose typed complete body is `FloorReportReplace`.
+`FloorReportMessage`. The typed body `FloorReportReplace` holds the report
+revision and legacy or Floor v1 content. Private service protocols are attached
+with `with_private_service_protocols` and read through `private_service_protocols()`.
 `FloorReportMessage::encode` and `decode` retain the existing schema-1 envelope,
 `report.replace` kind and body map (`report_revision`, `report_digest`,
 `report_content`). The revision remains positive and the existing Node runtime
 fence remains mandatory.
 
-If metadata and Exit profiles are both empty, content and digest are exactly
-those of the legacy report. Otherwise `report_content` contains canonical M6
-CBOR for this exact map:
+Without private service protocols, empty metadata and Exit profiles produce
+the exact legacy content and digest. Nonempty metadata or Exit profiles use
+Floor v1, with canonical M6 CBOR for this exact map:
 
 ```text
 {
@@ -33,8 +36,8 @@ CBOR for this exact map:
 
 The embedded legacy report includes publisher/NSD/Network scope and plain
 service declarations. Every plain declaration retains its existing encoding.
-An empty extension map is noncanonical: use the legacy encoding instead.
-Unknown fields or floor versions are refused. Legacy `Message::decode` and
+An empty Floor v1 extension map is noncanonical. `FloorContent::decode` accepts
+only legacy and Floor v1 content. Legacy `Message::decode` and
 `ReportContent::decode` deliberately refuse nonempty extensions; they never
 silently discard metadata. Adoption requires a floor-aware producer and consumer.
 The Rust API extension is additive and source-compatible. Default requires a
@@ -43,10 +46,51 @@ revision containing the compatible contract. Old explicit-only floor decoders
 are not Default-capable; unsupported tuples remain unavailable. See
 [Default compatibility and delivery](service/default-exit-floor.md#compatibility-and-immutable-delivery).
 
-`report_digest` is SHA-256 of the ASCII bytes `ns.service.floor.v1`, one zero
-byte, and the complete canonical extension bytes. Empty extensions retain the
-legacy `ns.service.report.v1` domain. `ReportAccepted` is unchanged and echoes the
-accepted complete-content digest.
+The Floor v1 digest is SHA-256 of the ASCII bytes `ns.service.floor.v1`, one zero
+byte, and the complete canonical extension bytes. Legacy content uses the
+`ns.service.report.v1` domain. `ReportAccepted` echoes the accepted
+complete-content digest.
+
+### Private service protocols in Floor v2
+
+Reports with at least one explicit private service protocol use this exact
+canonical CBOR map:
+
+```text
+{
+  "floor_version": 2,
+  "floor": bstr(canonical legacy report or Floor v1),
+  "private_service_protocols": [[declaration_key, protocol], ...]
+}
+```
+
+References name unique declarations in the embedded report and are strictly
+ordered by declaration-key UTF-8 bytes. The collection holds at most 256 entries.
+A protocol is a 1–63 byte ASCII identifier. It starts with a lowercase letter,
+contains only lowercase letters, digits and hyphens, and ends with a letter or
+digit. Consecutive hyphens are invalid. HTTP and HTTPS require the matching
+declaration's TCP bit. Consumers preserve other valid identifiers and use only the
+application actions they support. An absent protocol leaves application type
+unspecified. The extension supplies directory metadata only. Existing transport,
+listener intent, port allocation, authorization, lease and Gateway field checks
+still apply.
+
+The encoded Floor v2 content is at most 65,536 bytes. Its digest is SHA-256 of
+the ASCII bytes `ns.service.floor.v2`, one zero byte, and the entire canonical
+Floor v2 content. An empty protocol collection uses the original floor bytes and
+digest. `VersionedReportContent::decode` and `FloorReportMessage::decode` accept
+legacy, Floor v1 and Floor v2. Unknown formats and fields are refused.
+
+The Service Control design in the docs repository
+(`website/src/content/docs/ns/service-control.md`, “私有服务协议（Floor v2）”)
+defines rollout and recovery. The publisher requires
+`service_control.private_service_protocols.v1` in the signed `info.get` response
+from the trusted target NSD before sending Floor v2 or resuming a persisted Floor
+v2 report. Missing support yields an explicit refusal and preserves the
+publisher's report and the server's accepted state. Enable writers only after
+every NSD instance that can accept the write or read the stored report supports
+Floor v2. After a Floor v2 write, rollback requires a Floor v2 reader or a
+separately verified state recovery procedure.
 
 ## Canonical validation
 
