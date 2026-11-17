@@ -1589,3 +1589,15 @@ without waiting for the peer collection that this evidence enables. The
 Network-specific derived signer, registry record, relay authorization and DATA
 path remain independent. Product producer/consumer integration and real E2E
 qualification are required beyond this pure shared contract.
+
+## Relay payload custody report
+
+`node.relay.custody.report.v1` is an additive Network evidence operation over the
+existing confidential Node control carrier. Its frozen request, receipt, explicit
+qualification outcomes, digest/signature domains, bounds, replay semantics and
+consumer persistence/rollout obligations are specified in
+[the stage-one interface](../../../interface.md). Support is negotiated with
+`relay_payload_custody_v1`; cohort activation is independently durable. The private
+root record report, Network proof/record encodings, directory bindings and schema-3
+rosters are unchanged. Reusable signed acquisition and lost-response retry
+transcripts are available from `nsshared_testkit::relay_custody`.

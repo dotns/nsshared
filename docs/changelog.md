@@ -1,3 +1,27 @@
+## 2026-11-17 [fix]
+
+Correct the custody consumer transcript's directory bindings to use standard
+padded Base64, matching the existing directory producer and consumer. Regenerate
+the signed publication, directory reference, request/evidence digests, receipts
+and signed retry/failure transcripts. Add a regression using STANDARD decoding
+and the unchanged SignedDirectoryBinding decoder; validate the golden payload
+with the unchanged ns AccountRelayV2 decoder. The wire contract, public API and
+release version remain unchanged. Full just qa passes with six build jobs:
+680 workspace tests, 83 script tests, 3 doctests and all static/API gates.
+
+## 2026-11-17 [feature]
+
+Prepare 0.16.1 with the additive authenticated relay custody report operation,
+explicit pending/unqualified/refused outcomes and immutable committed receipts.
+Preserve all existing proof, Network record, directory binding, root-report and
+roster encodings. Add bounded codecs, pure signed-evidence/deadline validation,
+independent golden and negative vectors, and consumer mock transcripts. Freeze
+NSD/ns acquisition, persistence, projection and stage-one qualification obligations
+in interface.md. Consumer implementation and lab qualification remain separate;
+the independent relay deadline belongs to stage two. Full just qa passes: 679
+workspace tests, 83 script tests, doctests, all static gates and API compatibility.
+No tag is created.
+
 ## 2026-11-17 [release]
 
 Add Floor v2 complete reports with explicit private service protocols. The

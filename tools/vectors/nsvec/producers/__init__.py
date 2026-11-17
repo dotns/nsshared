@@ -63,7 +63,10 @@ from nsvec.producers.control.account.subnet import readiness_publication as exit
 
 from nsvec.producers.control.account.usage import public_ingress
 
+from nsvec.producers.control.account.control import relay_custody
+
 PRODUCERS = [
+    relay_custody,
     public_ingress,
     control_service_floor,
     control_account_control_fenced_gateway,
