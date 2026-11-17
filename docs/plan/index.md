@@ -200,3 +200,5 @@ Each plan is a single line linking to its detail file. All detailed information 
 - [x] [**20261112-1500-relay-component-report Relay component report contract**](20261112-1500-relay-component-report.md) `2026-11-12`
 
 - [x] [**20261115-0338-public-ingress-usage-contract Public ingress usage contract**](20261115-0338-public-ingress-usage-contract.md) `2026-11-15`
+
+- [x] [**20261117-1350-relay-custody-report Relay custody acquisition contract**](20261117-1350-relay-custody-report.md) `2026-11-17`
