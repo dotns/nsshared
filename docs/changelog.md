@@ -1,3 +1,16 @@
+## 2026-11-17 [feature]
+
+Prepare 0.16.1 with the additive authenticated relay custody report operation,
+explicit pending/unqualified/refused outcomes and immutable committed receipts.
+Preserve all existing proof, Network record, directory binding, root-report and
+roster encodings. Add bounded codecs, pure signed-evidence/deadline validation,
+independent golden and negative vectors, and consumer mock transcripts. Freeze
+NSD/ns acquisition, persistence, projection and stage-one qualification obligations
+in interface.md. Consumer implementation and lab qualification remain separate;
+the independent relay deadline belongs to stage two. Full just qa passes: 679
+workspace tests, 83 script tests, doctests, all static gates and API compatibility.
+No tag is created.
+
 ## 2026-11-17 [release]
 
 Add Floor v2 complete reports with explicit private service protocols. The
