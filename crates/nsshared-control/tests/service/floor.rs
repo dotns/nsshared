@@ -236,7 +236,7 @@ fn invalid_programmatic_floor_is_refused() {
 
 #[test]
 fn authenticated_pending_floor_correlates_complete_digest() {
-    for key in ["signed", "signed_default"] {
+    for key in ["signed", "signed_default", "signed_protocol_floor"] {
         check_authenticated_pending_floor(key);
     }
 }
@@ -301,7 +301,11 @@ fn check_authenticated_pending_floor(key: &str) {
 
 #[test]
 fn floor_report_rejects_tampered_digest_scope_and_runtime() {
-    for key in ["message_cbor", "default_message_cbor"] {
+    for key in [
+        "message_cbor",
+        "default_message_cbor",
+        "protocol_message_cbor",
+    ] {
         check_tampered_floor(key);
     }
 }
@@ -382,5 +386,134 @@ fn typed_floor_errors_have_valid_wire_codes() {
         reply.body = MessageBody::Error(error.code().into());
         let encoded = reply.encode().unwrap();
         assert_eq!(Message::decode(&encoded).unwrap(), reply);
+    }
+}
+
+#[test]
+fn private_service_protocols_round_trip_without_changing_the_legacy_floor() {
+    use nsshared_control::service::{PrivateServiceProtocol, VersionedReportContent};
+
+    let floor = sample();
+    let mut content = VersionedReportContent {
+        floor: floor.clone(),
+        private_service_protocols: vec![],
+    };
+    assert_eq!(content.canonical().unwrap(), floor.canonical().unwrap());
+    content
+        .private_service_protocols
+        .push(PrivateServiceProtocol {
+            reference: "alpha".into(),
+            protocol: "https".into(),
+        });
+    let (bytes, digest) = content.canonical().unwrap();
+    assert_eq!(bytes, vector_bytes("protocol_floor_cbor"));
+    assert_eq!(hex(&digest), vectors()["protocol_floor_sha256"]);
+    assert_eq!(VersionedReportContent::decode(&bytes).unwrap(), content);
+    assert!(FloorContent::decode(&bytes).is_err());
+    assert_ne!(digest, floor.canonical().unwrap().1);
+
+    let original = FloorReportMessage::decode(&vector_bytes("message_cbor")).unwrap();
+    let request = original
+        .context()
+        .clone()
+        .with_floor(floor.metadata, floor.exit_profiles)
+        .unwrap()
+        .with_private_service_protocols(content.private_service_protocols.clone())
+        .unwrap();
+    let wire = request.encode().unwrap();
+    assert_eq!(wire, vector_bytes("protocol_message_cbor"));
+    assert_eq!(FloorReportMessage::decode(&wire).unwrap(), request);
+    assert_eq!(
+        request.private_service_protocols(),
+        &content.private_service_protocols
+    );
+    assert!(Message::decode(&wire).is_err());
+
+    content.private_service_protocols[0].protocol = "future-service2".into();
+    let unknown = content.canonical().unwrap();
+    assert_ne!(unknown.1, digest);
+    let mut reply = request.context().clone();
+    reply.body = MessageBody::ReportAccepted(ReportAccepted {
+        accepted_revision: request.report().report_revision,
+        report_digest: Some(digest),
+        bindings: vec![],
+    });
+    request.validate_accepted(&reply).unwrap();
+    let updated = request
+        .clone()
+        .with_private_service_protocols(content.private_service_protocols.clone())
+        .unwrap();
+    assert_eq!(
+        updated.validate_accepted(&reply),
+        Err(ContractError::DigestConflict)
+    );
+
+    // Alter only the embedded token, leaving the original request digest intact.
+    let mut tampered = wire.clone();
+    let at = tampered
+        .windows(5)
+        .position(|bytes| bytes == b"https")
+        .unwrap();
+    tampered[at + 4] = b'2';
+    assert_eq!(
+        FloorReportMessage::decode(&tampered),
+        Err(ContractError::DigestConflict)
+    );
+
+    assert_eq!(VersionedReportContent::decode(&unknown.0).unwrap(), content);
+}
+
+#[test]
+fn private_service_protocols_reject_invalid_tokens_and_bindings() {
+    use nsshared_control::service::{PrivateServiceProtocol, VersionedReportContent};
+
+    let mut content = VersionedReportContent {
+        floor: sample(),
+        private_service_protocols: vec![PrivateServiceProtocol {
+            reference: "alpha".into(),
+            protocol: "http".into(),
+        }],
+    };
+    for invalid in ["", "HTTPS", "h--t", "http-", "1proto", "h/2", "hé"] {
+        content.private_service_protocols[0].protocol = invalid.into();
+        assert!(content.canonical().is_err(), "{invalid}");
+    }
+    content.private_service_protocols[0].protocol = "a".repeat(64);
+    assert!(content.canonical().is_err());
+    content.private_service_protocols[0].protocol = "http".into();
+    content.private_service_protocols[0].reference = "missing".into();
+    assert!(content.canonical().is_err());
+    content.private_service_protocols[0].reference = "alpha".into();
+    content
+        .private_service_protocols
+        .push(content.private_service_protocols[0].clone());
+    assert!(content.canonical().is_err());
+    content.private_service_protocols.pop();
+    content.floor.report.declarations[0].protocols.tcp = false;
+    content.floor.report.declarations[0].protocols.udp = true;
+    assert!(content.canonical().is_err());
+}
+
+#[test]
+fn versioned_report_refuses_unknown_formats_and_noncanonical_empty_extension() {
+    use nsshared_codec::cbor::value::{Value, decode_canonical, encode_canonical};
+    use nsshared_control::service::VersionedReportContent;
+
+    let Value::Map(fields) = decode_canonical(&vector_bytes("protocol_floor_cbor")).unwrap() else {
+        unreachable!()
+    };
+    for (field, replacement) in [
+        ("floor_version", Value::UInt(3)),
+        ("private_service_protocols", Value::Array(vec![])),
+        ("unexpected", Value::Null),
+    ] {
+        let mut changed = fields.clone();
+        if let Some((_, value)) = changed.iter_mut().find(|(key, _)| key == field) {
+            *value = replacement;
+        } else {
+            changed.push((field.into(), replacement));
+        }
+        let encoded = encode_canonical(&Value::Map(changed)).unwrap();
+        assert!(VersionedReportContent::decode(&encoded).is_err(), "{field}");
     }
 }

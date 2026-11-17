@@ -109,7 +109,11 @@ impl FloorContent {
     /// Refuses unknown versions, malformed input and noncanonical or invalid floors.
     pub fn decode(input: &[u8]) -> Result<Self, ContractError> {
         let value = decode_canonical(input)?;
-        let Value::Map(fields) = &value else {
+        Self::from_canonical_value(input, &value)
+    }
+
+    pub(super) fn from_canonical_value(input: &[u8], value: &Value) -> Result<Self, ContractError> {
+        let Value::Map(fields) = value else {
             return Err(ContractError::InvalidField);
         };
         if !fields.iter().any(|(key, _)| key == "floor_version") {
@@ -121,7 +125,7 @@ impl FloorContent {
         }
         size(input)?;
         let fields = exact_map(
-            &value,
+            value,
             &["floor_version", "report", "metadata", "exit_profiles"],
         )?;
         if unsigned(field(fields, "floor_version")?)? != 1 {
@@ -159,21 +163,21 @@ impl FloorContent {
     }
 }
 
-fn size(bytes: &[u8]) -> Result<(), ContractError> {
+pub(super) fn size(bytes: &[u8]) -> Result<(), ContractError> {
     if bytes.len() > MAX_FLOOR_BYTES {
         Err(ContractError::FloorLimit)
     } else {
         Ok(())
     }
 }
-fn bounded(count: usize) -> Result<(), ContractError> {
+pub(super) fn bounded(count: usize) -> Result<(), ContractError> {
     if count > MAX_FLOOR_ITEMS {
         Err(ContractError::FloorLimit)
     } else {
         Ok(())
     }
 }
-fn ordered<T>(items: &[T], key: impl Fn(&T) -> &str) -> Result<(), ContractError> {
+pub(super) fn ordered<T>(items: &[T], key: impl Fn(&T) -> &str) -> Result<(), ContractError> {
     bounded(items.len())?;
     if items.windows(2).any(|pair| key(&pair[0]) >= key(&pair[1])) {
         return Err(ContractError::InvalidFloorOrder);
@@ -253,14 +257,14 @@ fn profile_read(value: &Value) -> Result<FloorExitProfile, ContractError> {
         policy_labels: labels(&parts[4])?,
     })
 }
-fn array(value: &Value) -> Result<&[Value], ContractError> {
+pub(super) fn array(value: &Value) -> Result<&[Value], ContractError> {
     let Value::Array(items) = value else {
         return Err(ContractError::InvalidField);
     };
     bounded(items.len())?;
     Ok(items)
 }
-fn tuple(value: &Value, len: usize) -> Result<&[Value], ContractError> {
+pub(super) fn tuple(value: &Value, len: usize) -> Result<&[Value], ContractError> {
     let items = array(value)?;
     if items.len() != len {
         return Err(ContractError::InvalidField);

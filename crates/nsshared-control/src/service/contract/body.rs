@@ -96,8 +96,8 @@ pub(super) fn validate(envelope: &Envelope) -> Result<(), ContractError> {
             nonzero(field(fields, "report_revision")?)?;
             let digest: Digest = fixed(field(fields, "report_digest")?)?;
             let content = byte_string(field(fields, "report_content")?)?;
-            let floor = crate::service::FloorContent::decode(content)?;
-            let report = &floor.report;
+            let floor = crate::service::VersionedReportContent::decode(content)?;
+            let report = &floor.floor.report;
             if report.publisher_identity != envelope.subject_identity
                 || report.nsd_id != envelope.nsd_id
                 || report.network_id != envelope.network_id

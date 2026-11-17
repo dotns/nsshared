@@ -7,10 +7,12 @@ mod floor;
 mod floor_message;
 mod message;
 mod message_codec;
+mod private_service_protocol;
 mod snapshot;
 
 pub use contract::*;
 pub use message::*;
+pub use private_service_protocol::*;
 pub use snapshot::*;
 
 pub use floor::*;
