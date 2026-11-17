@@ -650,3 +650,47 @@ fn relay_custody_strict_framing_digest_outcome_and_capacity_bounds() {
         assert!(RelayCustodyReportResponse::decode(&raw).is_err());
     }
 }
+
+#[test]
+fn relay_custody_golden_bindings_decode_with_existing_ns_rules() {
+    use base64::{
+        Engine as _,
+        engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+    };
+    use nsshared_control::account::publication::PublicationEvent;
+    use nsshared_rendezvous::directory::Directory;
+
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Payload {
+        schema_version: u8,
+        directory: Directory,
+        bindings: Vec<String>,
+    }
+
+    let wire = publication();
+    let event = PublicationEvent::decode(&wire).unwrap();
+    let payload: Payload = serde_json::from_slice(event.content().payload).unwrap();
+    assert_eq!(payload.schema_version, 2);
+    let expected = request().directory.bindings;
+    assert_eq!(payload.bindings.len(), expected.len());
+    for (encoded, expected) in payload.bindings.iter().zip(expected) {
+        // Match AccountRelayV2: STANDARD decode, unchanged binding decode, exact bytes.
+        let raw = STANDARD.decode(encoded).unwrap();
+        let binding = SignedDirectoryBinding::decode(&raw).unwrap();
+        assert_eq!(binding.canonical().unwrap(), raw);
+        assert_eq!(binding, expected);
+        assert_eq!(STANDARD.encode(&raw), *encoded);
+        assert!(
+            payload
+                .directory
+                .relays()
+                .iter()
+                .any(|entry| entry.id() == binding.content.relay_id)
+        );
+        binding
+            .verify(identity(2), binding.content.relay_id, 0, None, 100_000)
+            .unwrap();
+        assert!(STANDARD.decode(URL_SAFE_NO_PAD.encode(&raw)).is_err());
+    }
+}

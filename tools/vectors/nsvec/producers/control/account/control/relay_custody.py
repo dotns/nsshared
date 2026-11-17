@@ -58,7 +58,7 @@ def vectors():
         {"id": i, "code": code, "host": f"relay{i}.example", "ips": [f"192.0.2.{i}"],
          "port": 443, "capabilities": ["registry", "udp", "wss"]}
         for i, code in [(1, "AA"), (2, "AB")]]},
-        "bindings": [base64.urlsafe_b64encode(b).rstrip(b"=").decode() for b in bindings]},
+        "bindings": [base64.b64encode(b).decode("ascii") for b in bindings]},
         separators=(",", ":")).encode()
     publication = signed(2, b"ns.account.publication.v1\0", [1, authority, root, REALM,
         "nodes", 8, "directory", 1, True, 9, 100, 800, 0, payload])
