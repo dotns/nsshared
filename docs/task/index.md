@@ -59,7 +59,7 @@
 
 > Historical Mesh task entries are retained as implementation records. Standalone Mesh removal is tracked in [SH-MESH-003](SH-MESH-003.md).
 
-> Updated: 2026-10-27
+> Updated: 2026-11-18
 
 ## Usage
 
@@ -249,3 +249,5 @@ Each task is a single line linking to its detail file. All detailed information 
 - [x] [**20261117-1350-relay-custody-report Define relay custody acquisition contracts**](20261117-1350-relay-custody-report.md) `P1`
 
 - [x] [**20261117-1421-custody-binding-base64 Correct custody transcript binding encoding**](20261117-1421-custody-binding-base64.md) `P1`
+
+- [x] [**Consumer subnet-routes v2 admission**](20261118-0220-consumer-subnet-routes-v2.md) `P1`
