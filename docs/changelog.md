@@ -1,3 +1,15 @@
+## 2026-11-18 [review]
+
+Correct the consumer Subnet sequence and API inventory to use the version-aware
+consumer decoder and preserve admission, signed validity and exact custody.
+The Gateway producer provenance review finding remains unresolved: the approved
+wire and current decision inputs contain no provider class. Required trusted
+producer/consumer provenance inputs need a defined authority source before a
+sound implementation can reject re-signed Gateway-origin data. No wire, source
+codec or fixture bytes are changed by this documentation correction. Full just
+qa passes with six build jobs: 686 workspace tests, 83 script tests, 3 doctests
+and all static/API gates. This result does not resolve the provenance blocker.
+
 ## 2026-11-18 02:20 [feature]
 
 Prepare 0.17.0 with consumer-only subnet-routes v2 admission tags, strict codec,

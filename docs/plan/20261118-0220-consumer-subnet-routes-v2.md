@@ -69,3 +69,9 @@ security or compatibility findings remain. The original v1 envelope scope contra
 is preserved, v2 is strict, provider grant decoding stays v1, and no cached tag
 state exists. No deviation from the approved amendment. Product lifecycle and
 mounted/native qualification remain the specified downstream obligations.
+
+Subsequent review identifies an unresolved producer provenance issue: public
+entry fields permit explicit Gateway data to be relabeled automatic, and the
+existing decoder arguments have no independent provider provenance. The prior
+no-findings statement describes the earlier review only; it does not resolve
+this finding. Follow-up tracking records the consumer contract clarification.
