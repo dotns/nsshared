@@ -28,3 +28,8 @@ Product runtime negotiation, host application and mounted LAN qualification
 remain consumer integration obligations; fixtures do not claim their completion.
 
 - complete: Full just qa passed: 686 workspace tests, 83 script tests, 3 doctests, all static and API gates. All 56 preexisting vector files are byte-identical.
+
+Review reopened acceptance: the mutable producer entry permits relabeling an
+explicit Gateway route as OrdinaryAutomatic. Follow-up producer provenance work
+and the decoder trust-boundary clarification are tracked separately. Prior QA
+results do not resolve this review finding.

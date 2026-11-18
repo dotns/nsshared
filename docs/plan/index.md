@@ -206,3 +206,5 @@ Each plan is a single line linking to its detail file. All detailed information 
 - [x] [**20261117-1421-custody-binding-base64 Standard Base64 custody transcript**](20261117-1421-custody-binding-base64.md) `2026-11-17`
 
 - [x] [**Consumer subnet-routes v2 admission**](20261118-0220-consumer-subnet-routes-v2.md)
+
+- [ ] [**Guard consumer Subnet admission provenance**](20261118-0234-subnet-producer-provenance.md)

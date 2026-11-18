@@ -122,8 +122,11 @@ remain v1, with byte-identical existing fixtures.
 Decoding a tag does not establish provider custody or authorization. NSD must
 join tag 1 to the exact ordinary D1 provider, resource/client/provider/prefixes,
 current permission/source/runtime/Applied cut and reconciled active grant.
-Gateway inputs always use tag 0. Identical explicit/automatic inputs deduplicate
-preserving tag 1; contradictory custody fails closed. Consumers must preserve
+Gateway inputs always use tag 0. Producer construction must derive admission
+from checked input provenance bound to the exact admitted tuple and reconciled
+ordinary grant, rather than a mutable tag. Every Gateway kind remains
+selection-only, including after Clear. Identical explicit/automatic inputs
+deduplicate preserving tag 1; contradictory custody fails closed. Consumers must preserve
 verified admission, signed validity and exact collection/source/connection
 custody through their typed application path. Never infer automatic admission
 from CIDRs, owners, catalogue absence, identifiers, grant revisions or order.
@@ -253,12 +256,18 @@ view alone cannot authorize service.
 2. Call `PublicationEvent::validate_routing_context` with the independently
    retained identity and `nsshared_control::account::control::MembershipScope`
    before installation.
-3. `PublicationEvent::decode_grant_payload` and
-   `PublicationEvent::decode_subnet_payload` select by exact kind, compare
-   payload envelope facts and expose the owning types.
+3. Use `PublicationEvent::decode_grant_payload` for provider grants and
+   `PublicationEvent::decode_consumer_subnet_payload` for consumer routes. The
+   consumer result preserves V1/V2 and each entry's verified admission; every v1
+   entry normalizes to SelectionRequired. Preserve the event's signed validity,
+   exact source/delivery/connection custody and version through application.
+   `PublicationEvent::decode_subnet_payload` remains the legacy v1-only API and
+   rejects v2; it must not be used by a v2 consumer.
 
 The generic publication decision refuses malformed routing payloads before any
-version can advance. Source decisions enforce nodes versus egress ownership.
+version can advance. A tag does not replace producer provenance checks: Gateway
+inputs must never be relabeled OrdinaryAutomatic. Source decisions enforce nodes
+versus egress ownership.
 `FamilyRegistry::replacement(4, "subnet-routes")` exposes the per-kind exact
 replacement rule; canonical family registry bytes retain the primary family row.
 
@@ -420,9 +429,11 @@ Code (crate `nsshared-control`, public items at `nsshared_control::account::subn
 | Provider mappings | `crates/nsshared-control/src/account/families/subnet/mapping.rs` | `ProviderMapping`, `ProviderMappings`, `MAX_PROVIDER_MAPPINGS` |
 
 Routing payload decoding is at `nsshared_control::account::publication::PublicationEvent`
-(`decode_grant_payload`, `decode_subnet_payload`,
+(`decode_grant_payload`, `decode_consumer_subnet_payload`,
 `decode_provider_mapping_payload`, `validate_routing_context`); replacement
 rules are at `nsshared_control::account::publication::FamilyRegistry::replacement`.
+`decode_subnet_payload` is retained as the legacy v1-only consumer API; it
+rejects v2 and must not discard v2 admission by substituting a v1 route view.
 
 Tests and vectors:
 
