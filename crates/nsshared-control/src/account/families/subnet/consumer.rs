@@ -22,13 +22,70 @@ pub enum SubnetAdmission {
     OrdinaryAutomatic = 1,
 }
 
+/// NSD-signed provider provenance for this exact resource and route.
+/// The producer establishes this class from its captured authority cut.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u64)]
+pub enum SubnetProviderClass {
+    /// Every Gateway association, machine or profile path requires Select.
+    Gateway = 0,
+    /// Positively checked ordinary Node report/allocation and provider custody.
+    OrdinaryNode = 1,
+}
+
 /// One consumer entry wrapping the unchanged inline eight-field route.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ConsumerSubnetEntry {
     /// Signed admission for this exact route and replacement.
     pub admission: SubnetAdmission,
+    /// Signed provider provenance; never inferred from admission or identity.
+    pub provider_class: SubnetProviderClass,
     /// Existing validated route; this is not provider custody evidence.
     pub route: SubnetRoute,
+}
+
+impl ConsumerSubnetEntry {
+    /// Constructs an entry from producer-classified facts without normalizing them.
+    /// The producer must establish class and admission from its checked authority cut.
+    /// # Errors
+    /// Refuses invalid routes and inconsistent class/admission/selection combinations.
+    pub fn new(
+        admission: SubnetAdmission,
+        provider_class: SubnetProviderClass,
+        route: SubnetRoute,
+    ) -> Result<Self, SubnetError> {
+        let entry = Self {
+            admission,
+            provider_class,
+            route,
+        };
+        entry.validate()?;
+        Ok(entry)
+    }
+
+    /// Constructs a Gateway entry with SelectionRequired, including after Clear.
+    /// # Errors
+    /// Refuses invalid route fields; full publication scope is checked on encoding.
+    pub fn gateway(route: SubnetRoute) -> Result<Self, SubnetError> {
+        Self::new(
+            SubnetAdmission::SelectionRequired,
+            SubnetProviderClass::Gateway,
+            route,
+        )
+    }
+
+    fn validate(&self) -> Result<(), SubnetError> {
+        self.route.validate()?;
+        if self.admission == SubnetAdmission::OrdinaryAutomatic
+            && (self.provider_class != SubnetProviderClass::OrdinaryNode
+                || !self.route.real.address.is_ipv4()
+                || !matches!(&self.route.selection,
+                    SubnetSelection::Explicit(prefixes) if prefixes.as_slice() == [self.route.real]))
+        {
+            return Err(SubnetError::InvalidAutomatic);
+        }
+        Ok(())
+    }
 }
 
 /// Complete consumer-only v2 replacement; decoding alone conveys no authority.
@@ -66,14 +123,7 @@ impl ConsumerSubnetPublicationV2 {
             {
                 return Err(SubnetError::Scope);
             }
-            route.validate()?;
-            if entry.admission == SubnetAdmission::OrdinaryAutomatic
-                && (!route.real.address.is_ipv4()
-                    || !matches!(&route.selection,
-                        SubnetSelection::Explicit(prefixes) if prefixes.as_slice() == [route.real]))
-            {
-                return Err(SubnetError::InvalidAutomatic);
-            }
+            entry.validate()?;
         }
         Ok(())
     }
@@ -93,7 +143,9 @@ impl ConsumerSubnetPublicationV2 {
             .uint(self.revision)
             .array(self.entries.len());
         for entry in &self.entries {
-            out.array(2).uint(entry.admission as u64);
+            out.array(3)
+                .uint(entry.admission as u64)
+                .uint(entry.provider_class as u64);
             entry.route.write(&mut out)?;
         }
         let bytes = out.into_bytes();
@@ -103,7 +155,7 @@ impl ConsumerSubnetPublicationV2 {
         Ok(bytes)
     }
 
-    /// Decodes exactly v2; omitted or unknown tags are never automatic.
+    /// Decodes only classed v2; draft two-field entries and unknown classes fail.
     /// # Errors
     /// Refuses noncanonical, malformed, unknown, duplicate or out-of-scope input.
     pub fn decode(bytes: &[u8]) -> Result<Self, SubnetError> {
@@ -122,16 +174,22 @@ impl ConsumerSubnetPublicationV2 {
         let count = super::views::read_count(&mut input, MAX_SUBNET_ROUTES)?;
         let mut entries = Vec::with_capacity(count);
         for _ in 0..count {
-            input.array(2)?;
+            input.array(3)?;
             let admission = match input.uint()? {
                 0 => SubnetAdmission::SelectionRequired,
                 1 => SubnetAdmission::OrdinaryAutomatic,
                 _ => return Err(SubnetError::UnknownAdmission),
             };
-            entries.push(ConsumerSubnetEntry {
+            let provider_class = match input.uint()? {
+                0 => SubnetProviderClass::Gateway,
+                1 => SubnetProviderClass::OrdinaryNode,
+                _ => return Err(SubnetError::UnknownProviderClass),
+            };
+            entries.push(ConsumerSubnetEntry::new(
                 admission,
-                route: SubnetRoute::read(&mut input)?,
-            });
+                provider_class,
+                SubnetRoute::read(&mut input)?,
+            )?);
         }
         input.finish()?;
         let value = Self {
@@ -215,14 +273,20 @@ impl ConsumerSubnetPublication {
         }
     }
 
-    /// Iterates exact routes with normalized admission, retaining no prior tags.
-    pub fn entries(&self) -> impl Iterator<Item = (SubnetAdmission, &SubnetRoute)> {
+    /// Iterates admission, optional class and exact route without prior cached facts.
+    /// Every v1 route is SelectionRequired with None; v2 always has an explicit class.
+    pub fn entries(
+        &self,
+    ) -> impl Iterator<Item = (SubnetAdmission, Option<SubnetProviderClass>, &SubnetRoute)> {
         let (v1, v2): (&[SubnetRoute], &[ConsumerSubnetEntry]) = match self {
             Self::V1(value) => (&value.routes, &[]),
             Self::V2(value) => (&[], &value.entries),
         };
         v1.iter()
-            .map(|route| (SubnetAdmission::SelectionRequired, route))
-            .chain(v2.iter().map(|entry| (entry.admission, &entry.route)))
+            .map(|route| (SubnetAdmission::SelectionRequired, None, route))
+            .chain(
+                v2.iter()
+                    .map(|entry| (entry.admission, Some(entry.provider_class), &entry.route)),
+            )
     }
 }

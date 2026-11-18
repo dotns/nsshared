@@ -160,10 +160,11 @@ on new Node recovery; decoding alone grants no authority or Account sign-out.
 
 ### Consumer Subnet routes v2 (0.17.0)
 
-Consumer publications support signed per-route admission via the new
+Consumer publications support signed per-route admission and provider class via the new
 `ConsumerSubnetPublicationV2` codec and version-preserving
 `decode_consumer_subnet_payload` API. V1 always requires Select; provider grants
-and all existing inventory/report/Gateway bytes are unchanged. Runtime token
+and all existing inventory/report/Gateway bytes are unchanged. Classed v2 refuses
+Gateway + OrdinaryAutomatic; v1 exposes no inherited provider class. Runtime token
 `subnet_routes.v2` is advertised only after complete product verification and
 capture support. See [the Subnet contract](docs/spec/account/subnet.md). No tag
 is created; matching NSD/ns adoption and product qualification remain separate.

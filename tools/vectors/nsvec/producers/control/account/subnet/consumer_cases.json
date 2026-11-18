@@ -517,6 +517,51 @@
       "id": "AC23",
       "input": "Explicit and automatic rows disagree on provider/resource/prefix/source custody",
       "expect": "Compiler fails closed; no first/last entry wins, duplicate repair or partial automatic installation"
+    },
+    {
+      "id": "AC24",
+      "input": "Existing gateway-explicit RG 10.77.3.0/24 fixture, class Gateway=0, change only admission 0 to 1; sign both carriers correctly with the test NSD key and keep source/membership/pending context valid",
+      "expect": "canonical construction refuses; independently hand-encoded signed bytes produce shared Refused, no Replace, version advance or host effect"
+    },
+    {
+      "id": "AC25",
+      "input": "Gateway class 0/tag 0 for both whole-prefix Explicit and Default, alongside OrdinaryNode class 1/tag 1 R42",
+      "expect": "Shared accepts the mixed collection; RG installs only after Select and disappears on Clear; R42 remains automatically applied"
+    },
+    {
+      "id": "AC26",
+      "input": "OrdinaryNode class 1 with tag 1 and separately tag 0; mutate tag-1 route to Default, partial, empty or IPv6 selection",
+      "expect": "Whole-prefix IPv4 automatic positive passes; tag 0 stays selection-only; all malformed automatic shapes refuse"
+    },
+    {
+      "id": "AC27",
+      "input": "Missing class/two-element draft v2, unknown class 2, wrong type/arity, nonminimal class integer, trailing bytes or duplicates",
+      "expect": "Whole replacement rejected; no default class or permissive legacy fallback"
+    },
+    {
+      "id": "AC28",
+      "input": "Change class without resigning, or move it between entries without resigning; separately sign a valid Gateway + tag 1 pair",
+      "expect": "Tampering fails signature verification; the validly signed inconsistent pair still fails shared validation"
+    },
+    {
+      "id": "AC29",
+      "input": "NSD current Gateway association/profile for an Explicit route, including a provider identity whose machine row is Connector",
+      "expect": "Producer emits Gateway/tag 0 or refuses invalid custody; never OrdinaryNode/tag 1; Select/Clear cannot reclassify it"
+    },
+    {
+      "id": "AC30",
+      "input": "Mounted ordinary personal_auto and policy_required positives, then lose source, D1 support, permission or mapping during publication capture",
+      "expect": "Correct ordinary class/tag 1 only with the checked matching grant; stale cut cannot sign/renew positive provenance"
+    },
+    {
+      "id": "AC31",
+      "input": "Identical explicit/automatic ordinary dedup; then contradictory class for the same tuple; separately newer class Gateway/tag 0 replacing ordinary automatic",
+      "expect": "Identical case preserves one automatic entry; contradictory case fails closed; newer Gateway/tag 0 retires automatic ownership and requires Select"
+    },
+    {
+      "id": "AC32",
+      "input": "V1 after classed v2; old two-element draft v2; classed typed empty and outer empty; two resources with different classes",
+      "expect": "V1 has no inherited class/automatic authority; draft v2 refuses; exact empty withdrawal and independent ownership remain intact"
     }
   ],
   "consumer_capture": {

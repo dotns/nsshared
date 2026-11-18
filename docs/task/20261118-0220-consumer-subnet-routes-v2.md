@@ -33,3 +33,8 @@ Review reopened acceptance: the mutable producer entry permits relabeling an
 explicit Gateway route as OrdinaryAutomatic. Follow-up producer provenance work
 and the decoder trust-boundary clarification are tracked separately. Prior QA
 results do not resolve this review finding.
+
+The provenance follow-up is now resolved by the approved signed per-route class
+and strict three-field v2 shape. Gateway + OrdinaryAutomatic is refused even
+with valid source/envelope signatures; v1 has no class claim. AC24-AC32 and all
+new vectors pass the full quality gate with the 56 legacy fixtures unchanged.

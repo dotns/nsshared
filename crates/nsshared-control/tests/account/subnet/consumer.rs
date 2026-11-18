@@ -80,8 +80,9 @@ use nsshared_control::account::{
         decide_source_publication,
     },
     subnet::{
-        ConsumerSubnetPublication, ConsumerSubnetPublicationV2, SUBNET_ROUTES_V2_CAPABILITY,
-        SubnetAdmission, SubnetPrefix, SubnetSelection,
+        ConsumerSubnetEntry, ConsumerSubnetPublication, ConsumerSubnetPublicationV2,
+        SUBNET_ROUTES_V2_CAPABILITY, SubnetAdmission, SubnetPrefix, SubnetProviderClass,
+        SubnetSelection,
     },
 };
 use nsshared_testkit::hex::unhex;
@@ -119,7 +120,8 @@ fn independent_consumer_codec_vectors() {
                 assert!(
                     value
                         .entries()
-                        .all(|(tag, _)| tag == SubnetAdmission::SelectionRequired)
+                        .all(|(tag, class, _)| tag == SubnetAdmission::SelectionRequired
+                            && class.is_none())
                 );
             }
             ConsumerSubnetPublication::V2(v2) => {
@@ -246,13 +248,13 @@ fn v1_replacement_cannot_inherit_automatic_admission() {
         let current = ConsumerSubnetPublication::decode(&get(replacement)).unwrap();
         assert!(current.revision() > old.revision());
         assert_eq!(
-            current.entries().next().unwrap().1,
-            old.entries().next().unwrap().1
+            current.entries().next().unwrap().2,
+            old.entries().next().unwrap().2
         );
         assert!(
             current
                 .entries()
-                .all(|(tag, _)| tag == SubnetAdmission::SelectionRequired)
+                .all(|(tag, _, _)| tag == SubnetAdmission::SelectionRequired)
         );
     }
     for empty in ["empty-v1", "empty-v2"] {
@@ -319,7 +321,7 @@ fn shared_corpus_preserves_all_acceptance_cases_and_byte_controls() {
         .iter()
         .filter(|c| c["id"].as_str().unwrap().starts_with("AC"))
         .collect();
-    assert_eq!(cases.len(), 23);
+    assert_eq!(cases.len(), 32);
     for (index, case) in cases.iter().enumerate() {
         assert_eq!(case["id"], format!("AC{:02}", index + 1));
         for name in case["wire_vectors"].as_array().unwrap() {
@@ -346,12 +348,237 @@ fn shared_corpus_preserves_all_acceptance_cases_and_byte_controls() {
             .unwrap();
         let v2 = ConsumerSubnetPublication::decode(&raw(row, "payload_hex")).unwrap();
         assert_eq!(
-            v1.entries().next().unwrap().1,
-            v2.entries().next().unwrap().1
+            v1.entries().next().unwrap().2,
+            v2.entries().next().unwrap().2
         );
         assert_eq!(
             v2.entries().next().unwrap().0 as u64,
             u64::from(name == "ordinary-automatic")
         );
     }
+}
+
+#[test]
+fn draft_two_field_v2_entries_are_refused() {
+    let bytes = unhex(
+        "87020450010101010101010101010101010101015002020202020202020202020202020202582017cb79fb2b4120f2b1ec65e4198d6e08b28e813feb01e4a400839b85e18080ce078182018858348350010101010101010101010101010101015002020202020202020202020202020202502a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a8304440a4d03001818830650fd64000100000000000000000a4d030018785820a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0582017cb79fb2b4120f2b1ec65e4198d6e08b28e813feb01e4a400839b85e18080ce80808201818304440a4d03001818",
+    );
+    assert!(ConsumerSubnetPublicationV2::decode(&bytes).is_err());
+    assert!(ConsumerSubnetPublication::decode(&bytes).is_err());
+}
+
+#[test]
+fn provider_class_controls_construction_and_canonical_encoding() {
+    let document = corpus();
+    let rows = document["consumer_publication_vectors"].as_array().unwrap();
+    let row = rows
+        .iter()
+        .find(|v| v["name"] == "gateway-explicit")
+        .unwrap();
+    let mut value = ConsumerSubnetPublicationV2::decode(&raw(row, "payload_hex")).unwrap();
+    let ordinary = value.entries[0].route.clone();
+    let gateway = value.entries[1].route.clone();
+    assert_eq!(gateway.real, ordinary.real);
+    assert_eq!(gateway.selection, ordinary.selection);
+    assert_eq!(
+        value.entries[1].provider_class,
+        SubnetProviderClass::Gateway
+    );
+    assert_eq!(
+        ConsumerSubnetEntry::gateway(gateway.clone()).unwrap(),
+        value.entries[1]
+    );
+    assert!(
+        ConsumerSubnetEntry::new(
+            SubnetAdmission::OrdinaryAutomatic,
+            SubnetProviderClass::Gateway,
+            gateway,
+        )
+        .is_err()
+    );
+    assert!(
+        ConsumerSubnetEntry::new(
+            SubnetAdmission::OrdinaryAutomatic,
+            SubnetProviderClass::OrdinaryNode,
+            ordinary.clone(),
+        )
+        .is_ok()
+    );
+    assert!(
+        ConsumerSubnetEntry::new(
+            SubnetAdmission::SelectionRequired,
+            SubnetProviderClass::OrdinaryNode,
+            ordinary,
+        )
+        .is_ok()
+    );
+    // Changing admission alone cannot promote a Gateway entry.
+    value.entries[1].admission = SubnetAdmission::OrdinaryAutomatic;
+    assert!(matches!(
+        value.canonical(),
+        Err(nsshared_control::account::subnet::SubnetError::InvalidAutomatic)
+    ));
+}
+
+#[test]
+fn resigned_gateway_automatic_is_refused_without_replacing_accepted_collection() {
+    use nsshared_control::account::publication::PublicationError;
+    let document = corpus();
+    let rows = document["consumer_publication_vectors"].as_array().unwrap();
+    let positive = rows
+        .iter()
+        .find(|v| v["name"] == "gateway-explicit")
+        .unwrap();
+    let good_wire = raw(positive, "source_publication_hex");
+    let source = SignedSourceBinding::decode(&raw(positive, "source_hex")).unwrap();
+    let pending = DeliveryContext::decode(&raw(positive, "pending_hex")).unwrap();
+    let scopes = [PublicationScope {
+        served_realm: source.binding.served_realm,
+        scope: "nodes",
+    }];
+    let expected = PublicationExpectation {
+        issuer: key(positive, "issuer_hex"),
+        recipient: key(positive, "recipient_hex"),
+        scopes: &scopes,
+        channel: PublicationChannel::Snapshot,
+        now_seconds: 150,
+    };
+    let membership = MembershipScope {
+        nsd_id: raw(positive, "nsd_id_hex").try_into().unwrap(),
+        network_id: raw(positive, "network_id_hex").try_into().unwrap(),
+    };
+    let PublicationDecision::Replace(good) =
+        decide_source_publication(&[], Some(&good_wire), &source.binding, &pending, &expected)
+            .unwrap()
+    else {
+        panic!("valid mixed ordinary/Gateway control must replace")
+    };
+    good.validate_routing_context(expected.recipient, &membership)
+        .unwrap();
+    let accepted = good.decode_consumer_subnet_payload().unwrap().unwrap();
+    assert!(
+        accepted
+            .entries()
+            .any(|(tag, class, _)| tag == SubnetAdmission::OrdinaryAutomatic
+                && class == Some(SubnetProviderClass::OrdinaryNode))
+    );
+    let states = [AcceptedPublication {
+        key: good.content().key,
+        version: good.content().version,
+    }];
+    assert_eq!(states[0].version, 7);
+    for name in [
+        "gateway-explicit-automatic",
+        "gateway-default-automatic",
+        "gateway-after-clear-automatic",
+        "gateway-machine-automatic",
+        "gateway-connector-association-automatic",
+        "gateway-scoped-profile-automatic",
+    ] {
+        let row = rows.iter().find(|v| v["name"] == name).unwrap();
+        let wire = raw(row, "source_publication_hex");
+        let presented = SourcePublication::decode(&wire).unwrap();
+        let event = presented.event().unwrap();
+        assert_eq!(event.content().key, states[0].key);
+        assert_eq!(event.content().version, 8);
+        assert_eq!(presented.binding(), &source);
+        assert_eq!(presented.delivery(), &pending);
+        assert!(ConsumerSubnetPublicationV2::decode(event.content().payload).is_err());
+        let decision =
+            decide_source_publication(&states, Some(&wire), &source.binding, &pending, &expected)
+                .unwrap();
+        // Field refusal occurs after both source and inner signature authentication.
+        assert!(
+            matches!(
+                decision,
+                PublicationDecision::Refused(PublicationError::Field)
+            ),
+            "{name}: {decision:?}"
+        );
+        assert!(
+            matches!(
+                decide_publication(&states, Some(event.canonical()), &expected),
+                PublicationDecision::Refused(PublicationError::Field)
+            ),
+            "{name}"
+        );
+        assert_eq!(states[0].version, 7);
+        assert_eq!(
+            good.decode_consumer_subnet_payload().unwrap().unwrap(),
+            accepted
+        );
+    }
+    let successor = rows
+        .iter()
+        .find(|v| v["name"] == "class-downgrade")
+        .unwrap();
+    let successor_wire = raw(successor, "source_publication_hex");
+    assert!(matches!(
+        decide_source_publication(
+            &states,
+            Some(&successor_wire),
+            &source.binding,
+            &pending,
+            &expected
+        )
+        .unwrap(),
+        PublicationDecision::Replace(_)
+    ));
+}
+
+#[test]
+fn provider_class_is_signed_per_resource_and_never_inherited_by_v1() {
+    use nsshared_control::account::publication::PublicationError;
+    let document = corpus();
+    let rows = document["consumer_publication_vectors"].as_array().unwrap();
+    for name in ["signature-class-tamper", "signature-class-swap"] {
+        let row = rows.iter().find(|v| v["name"] == name).unwrap();
+        let wire = raw(row, "source_publication_hex");
+        let source = SignedSourceBinding::decode(&raw(row, "source_hex")).unwrap();
+        let pending = DeliveryContext::decode(&raw(row, "pending_hex")).unwrap();
+        let scopes = [PublicationScope {
+            served_realm: source.binding.served_realm,
+            scope: "nodes",
+        }];
+        let expected = PublicationExpectation {
+            issuer: key(row, "issuer_hex"),
+            recipient: key(row, "recipient_hex"),
+            scopes: &scopes,
+            channel: PublicationChannel::Snapshot,
+            now_seconds: 150,
+        };
+        assert!(
+            matches!(
+                decide_source_publication(&[], Some(&wire), &source.binding, &pending, &expected)
+                    .unwrap(),
+                PublicationDecision::Refused(PublicationError::Signature)
+            ),
+            "{name}"
+        );
+    }
+    let row = rows
+        .iter()
+        .find(|v| v["name"] == "gateway-connector-association")
+        .unwrap();
+    let mixed = ConsumerSubnetPublication::decode(&raw(row, "payload_hex")).unwrap();
+    let entries: Vec<_> = mixed.entries().collect();
+    assert_eq!(entries[0].2.provider, entries[1].2.provider);
+    assert_eq!(entries[0].1, Some(SubnetProviderClass::OrdinaryNode));
+    assert_eq!(entries[1].1, Some(SubnetProviderClass::Gateway));
+    for name in ["legacy", "newer-v1"] {
+        let row = rows.iter().find(|v| v["name"] == name).unwrap();
+        let v1 = ConsumerSubnetPublication::decode(&raw(row, "payload_hex")).unwrap();
+        assert!(v1.entries().all(|(tag, class, _)| tag == SubnetAdmission::SelectionRequired && class.is_none()));
+    }
+    let row = rows
+        .iter()
+        .find(|v| v["name"] == "class-downgrade")
+        .unwrap();
+    let successor = ConsumerSubnetPublication::decode(&raw(row, "payload_hex")).unwrap();
+    assert!(
+        successor
+            .entries()
+            .all(|(tag, class, _)| tag == SubnetAdmission::SelectionRequired
+                && class == Some(SubnetProviderClass::Gateway))
+    );
 }

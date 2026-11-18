@@ -252,4 +252,4 @@ Each task is a single line linking to its detail file. All detailed information 
 
 - [x] [**Consumer subnet-routes v2 admission**](20261118-0220-consumer-subnet-routes-v2.md) `P1`
 
-- [ ] [**Guard consumer Subnet admission provenance**](20261118-0234-subnet-producer-provenance.md) `P1`
+- [x] [**Guard consumer Subnet admission provenance**](20261118-0234-subnet-producer-provenance.md) `P1`
