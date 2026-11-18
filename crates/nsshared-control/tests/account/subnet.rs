@@ -10,3 +10,5 @@ mod views;
 mod readiness;
 
 mod readiness_publication;
+
+mod consumer;

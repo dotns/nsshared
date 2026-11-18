@@ -22,7 +22,7 @@ cannot substitute for each other.
 | Kind | Recipient | Payload | Replacement clears |
 | --- | --- | --- | --- |
 | `exit-grants` | provider | GrantPublication with Exit details | `routes,grants,exclusions,bypasses,selection` (primary family row) |
-| `subnet-routes` | client | standalone Subnet publication | `routes,exclusions,bypasses,selection` |
+| `subnet-routes` | client | consumer v1/v2 Subnet publication | `routes,exclusions,bypasses,selection` |
 | `provider-mappings` | provider | complete eligible mapping inventory | `mappings` |
 
 Authority and authenticated recipient scope are always supplied by the caller;
@@ -76,13 +76,97 @@ port, host binding or runtime state.
 
 ### Publication
 
-Kind `subnet-routes` carries the standalone complete route view
-(`SubnetPublication`) encoded as
+The legacy v1 `subnet-routes` complete route view
+(`SubnetPublication`) is encoded as
 `[1, 4, nsd_id, network_id, recipient, revision, routes]`. IDs use M6 `Id`;
 recipient, provider and client use M6 `Identity` with validated full Ed25519
 keys; revision is positive. A complete empty routes array withdraws all routes
 within this scope. Missing, partial or malformed publications fail. Grants,
 payer and incarnation are separate contracts ([grants.md](grants.md)).
+
+### Consumer admission v2 (Amendment 2026-11-18)
+
+The consumer-only `ConsumerSubnetPublicationV2` has its own version constant
+`CONSUMER_SUBNET_VERSION = 2`, independent of `account::SCHEMA`:
+
+```text
+[2, 4, nsd_id:bstr16, network_id:bstr16, recipient:bstr32, revision:uint,
+ [[admission:uint, SubnetRouteV1]...]]
+```
+
+Each route is the inline unchanged eight-element array below. Admission
+`SelectionRequired = 0` requires a separate current committed Select before
+capture; this includes selected Gateway inputs and unselected candidates.
+`OrdinaryAutomatic = 1` records NSD's successful ordinary Subnet admission
+without Select, under personal_auto or an exact policy_required grant. It
+requires IPv4 and `Explicit([real])` whole-prefix selection. Default, empty,
+partial and IPv6 automatic selections fail. All existing route validation,
+256-route/1-MiB bounds and strict full-ServiceRef ordering apply. Unknown
+versions/tags, omitted tags, byte-string-wrapped routes, wrong arity,
+nonminimal CBOR, duplicates, unsorted or trailing input reject the whole update.
+There is no repair, partial acceptance or conversion of failure to withdrawal.
+
+`ConsumerSubnetPublication::decode` preserves V1/V2. Its `entries()` iterator
+normalizes every v1 entry to SelectionRequired without consulting cached tags.
+`PublicationEvent::decode_consumer_subnet_payload` uses this result and checks
+recipient and envelope/payload revision equality, plus nodes/Snapshot and
+Network for v2. V1 retains its existing decoder contract; callers validate
+both versions against independently accepted membership with
+`validate_routing_context`.
+Shared publication decisions and routing membership validation use that API.
+The legacy `decode_subnet_payload` still returns only `SubnetPublication` and
+strictly refuses v2. Provider `GrantDetails::Exit`, its embedded
+`SubnetPublication`, inventory, report, account schema and signed envelope
+remain v1, with byte-identical existing fixtures.
+
+Decoding a tag does not establish provider custody or authorization. NSD must
+join tag 1 to the exact ordinary D1 provider, resource/client/provider/prefixes,
+current permission/source/runtime/Applied cut and reconciled active grant.
+Gateway inputs always use tag 0. Identical explicit/automatic inputs deduplicate
+preserving tag 1; contradictory custody fails closed. Consumers must preserve
+verified admission, signed validity and exact collection/source/connection
+custody through their typed application path. Never infer automatic admission
+from CIDRs, owners, catalogue absence, identifiers, grant revisions or order.
+
+`SUBNET_ROUTES_V2_CAPABILITY` names `subnet_routes.v2`, runtime format support
+only, independent of `node_subnet_provider.v1`. Require the token in both the
+current runtime-bound authenticated list and current accepted ordered runtime
+declaration for the exact NodeBinding/registration/runtime/source custody.
+Saved enrollment, metadata, a materialized bit or a prior runtime cannot
+negotiate v2. Use v1 until this proof exists; withdraw/rebind/stop returns to
+v1. Advertise support only in products with complete verification and capture
+application/retirement. No new declaration operation or schema is introduced.
+
+Replacement of either format replaces every entry and its admission for the
+same logical key; monotonic versions/tombstones persist across format changes.
+A newer v1 or tag-1-to-0 update removes automatic ownership. Omission removes
+only the affected resource. Typed empty v1/v2 or authenticated empty outer
+payload withdraws the exact collection, including automatic ownership. Cached
+tags never survive replacement. Clear removes explicit ownership while an
+independently current automatic ordinary resource remains. Gateway
+Select/default/Clear, provider grants, incarnations and payer consent keep
+their existing rules.
+
+Consumers must key application by resource and distinguish explicit selection
+from automatic resource custody. Late apply/cleanup/return work from an older
+version, resource or retired owner cannot publish readiness or adopt/delete
+current work. Exclusive expiry (`now >= expires_seconds`), source/connection
+loss and relevant peer/WG loss retire authority, routes and return claims;
+transport failure alone preserves unexpired current authority. The automatic
+tag does not extend provider grant expiry or the 35-second pending continuity
+bound. Host application, safe alias allocation and peer/WG joins remain product
+obligations, including multiple independent same-CIDR namespaces.
+
+The independent testkit corpus is
+`crates/nsshared-testkit/tests/vectors/subnet-routes-v2/shared-vectors.json`,
+exported by `nsshared_testkit::consumer_subnet::shared_vectors()`. It retains
+all baseline cases and AC01-AC23, adds canonical positive/negative payloads and
+deterministic signed source-publication mocks, and imports the existing
+`subnet-explicit` route for AC20. Literal fixture ServiceRefs are codec-only;
+mounted producers allocate real resources. Shared tests qualify codec,
+signature/context, ordering and version normalization. Product mounted tests
+must separately qualify permission/negotiation, host application, delayed work,
+Clear, exclusive expiry and native TCP/UDP/Echo; these mocks do not qualify them.
 
 ### Routes
 

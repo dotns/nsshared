@@ -1,3 +1,17 @@
+## 2026-11-18 02:20 [feature]
+
+Prepare 0.17.0 with consumer-only subnet-routes v2 admission tags, strict codec,
+version-preserving decode and shared signed publication/context validation.
+Legacy v1 normalizes to SelectionRequired and cannot inherit cached automatic
+tags. Keep the legacy API and all provider grant, inventory, report and Gateway
+fixture bytes unchanged. Add independent canonical positive/negative vectors,
+all AC01-AC23 descriptions and signed source-publication mocks to the shared
+testkit corpus. The approved planning interface receives D5a; no product
+negotiation, host application or native LAN qualification is claimed here.
+Full just qa passes: 686 workspace tests, 83 script tests, 3 doctests and all
+static/API gates. All 56 preexisting fixture files are byte-identical. No tag or
+merge is performed.
+
 ## 2026-11-17 [fix]
 
 Correct the custody consumer transcript's directory bindings to use standard

@@ -157,3 +157,13 @@ for heartbeat and posture: correlated runtime rebind/conflict (409) or actual
 authority refusal (403). Authority unavailable stays 503. Existing success,
 envelope, M6 and gateway bytes remain unchanged. Deploy NSD support before relying
 on new Node recovery; decoding alone grants no authority or Account sign-out.
+
+### Consumer Subnet routes v2 (0.17.0)
+
+Consumer publications support signed per-route admission via the new
+`ConsumerSubnetPublicationV2` codec and version-preserving
+`decode_consumer_subnet_payload` API. V1 always requires Select; provider grants
+and all existing inventory/report/Gateway bytes are unchanged. Runtime token
+`subnet_routes.v2` is advertised only after complete product verification and
+capture support. See [the Subnet contract](docs/spec/account/subnet.md). No tag
+is created; matching NSD/ns adoption and product qualification remain separate.

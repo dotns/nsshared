@@ -65,7 +65,10 @@ from nsvec.producers.control.account.usage import public_ingress
 
 from nsvec.producers.control.account.control import relay_custody
 
+from nsvec.producers.control.account.subnet import consumer as consumer_subnet
+
 PRODUCERS = [
+    consumer_subnet,
     relay_custody,
     public_ingress,
     control_service_floor,

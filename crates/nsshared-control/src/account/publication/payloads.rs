@@ -68,7 +68,8 @@ impl PublicationEvent<'_> {
         Ok(Some(value))
     }
 
-    /// Decodes only the standalone client route kind, never provider grants.
+    /// Legacy v1-only client decoder, never provider grants; v2 is refused.
+    /// Use decode_consumer_subnet_payload to retain v2 admission.
     /// Empty withdrawal and unrelated kinds return None.
     /// # Errors
     /// Refuses malformed routes or disagreement with event recipient/revision.
@@ -86,6 +87,41 @@ impl PublicationEvent<'_> {
         if value.recipient != *content.key.recipient.as_bytes() || value.revision != content.version
         {
             return Err(PublicationError::Field);
+        }
+        Ok(Some(value))
+    }
+
+    /// Decodes v1/v2 consumer routes, preserving the version and admission.
+    /// Unrelated kinds and authenticated empty carrier withdrawals return None.
+    /// # Errors
+    /// Refuses malformed payloads or wrong recipient/revision; v2 also checks nodes/Network.
+    /// Independently accepted membership must still pass validate_routing_context.
+    pub fn decode_consumer_subnet_payload(
+        &self,
+    ) -> Result<Option<crate::account::subnet::ConsumerSubnetPublication>, PublicationError> {
+        let content = self.content();
+        if (content.key.family, content.key.kind) != (4, "subnet-routes") {
+            return Ok(None);
+        }
+        if content.payload.is_empty() {
+            return Ok(None);
+        }
+        let value = crate::account::subnet::ConsumerSubnetPublication::decode(content.payload)
+            .map_err(|_| PublicationError::Field)?;
+        if value.recipient() != *content.key.recipient.as_bytes()
+            || value.revision() != content.version
+        {
+            return Err(PublicationError::Field);
+        }
+        // Preserve the legacy v1 decoder contract; routing context validates its scope.
+        if matches!(
+            value,
+            crate::account::subnet::ConsumerSubnetPublication::V2(_)
+        ) && (content.channel != crate::account::publication::PublicationChannel::Snapshot
+            || content.key.scope != "nodes"
+            || value.network_id() != *content.key.served_realm.as_bytes())
+        {
+            return Err(PublicationError::Scope);
         }
         Ok(Some(value))
     }
@@ -133,10 +169,10 @@ impl PublicationEvent<'_> {
             return Err(PublicationError::Scope);
         }
         self.decode_provider_mapping_payload()?;
-        if let Some(value) = self.decode_subnet_payload()?
-            && (value.recipient != *recipient.as_bytes()
-                || value.nsd_id != membership.nsd_id
-                || value.network_id != membership.network_id)
+        if let Some(value) = self.decode_consumer_subnet_payload()?
+            && (value.recipient() != *recipient.as_bytes()
+                || value.nsd_id() != membership.nsd_id
+                || value.network_id() != membership.network_id)
         {
             return Err(PublicationError::Scope);
         }
