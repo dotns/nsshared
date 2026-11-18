@@ -22,5 +22,5 @@ pub use readiness::*;
 mod consumer;
 pub use consumer::{
     CONSUMER_SUBNET_VERSION, ConsumerSubnetEntry, ConsumerSubnetPublication,
-    ConsumerSubnetPublicationV2, SUBNET_ROUTES_V2_CAPABILITY, SubnetAdmission,
+    ConsumerSubnetPublicationV2, SUBNET_ROUTES_V2_CAPABILITY, SubnetAdmission, SubnetProviderClass,
 };

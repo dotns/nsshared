@@ -114,7 +114,10 @@ pub enum SubnetError {
     /// Unknown consumer-only admission discriminant.
     #[error("unknown Subnet admission")]
     UnknownAdmission,
-    /// Automatic capture requires IPv4 and explicit whole-real-prefix selection.
+    /// Unknown signed consumer provider class.
+    #[error("unknown Subnet provider class")]
+    UnknownProviderClass,
+    /// Automatic capture requires OrdinaryNode, IPv4 and whole-prefix Explicit.
     #[error("invalid automatic Subnet selection")]
     InvalidAutomatic,
     /// A prefix's length is outside its family's width.

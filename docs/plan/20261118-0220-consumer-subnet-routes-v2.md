@@ -75,3 +75,8 @@ entry fields permit explicit Gateway data to be relabeled automatic, and the
 existing decoder arguments have no independent provider provenance. The prior
 no-findings statement describes the earlier review only; it does not resolve
 this finding. Follow-up tracking records the consumer contract clarification.
+
+The provenance follow-up is now resolved by the approved signed per-route class
+and strict three-field v2 shape. Gateway + OrdinaryAutomatic is refused even
+with valid source/envelope signatures; v1 has no class claim. AC24-AC32 and all
+new vectors pass the full quality gate with the 56 legacy fixtures unchanged.
