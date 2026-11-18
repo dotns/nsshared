@@ -207,6 +207,7 @@ impl FamilyRegistry {
                 clears: "mappings",
             });
         }
+        // Replacement also replaces v2 admission/class; v1 inherits neither.
         if (family, kind) == (4, "subnet-routes") {
             return Some(ReplacementRule {
                 publication: "subnet-routes",

@@ -1,3 +1,51 @@
+## 2026-11-18 [feature]
+
+Resolve the Subnet provenance review with the approved classed v2 entry:
+[admission, provider_class, routeV1]. Gateway=0 requires SelectionRequired;
+OrdinaryNode=1 permits OrdinaryAutomatic only for IPv4 whole-prefix Explicit.
+Both validated construction and shared decoding/decisions reject inconsistent
+pairs; unknown/missing/non-integer classes and draft two-field entries fail
+closed. Version-preserving iteration exposes no provider class for v1 and never
+inherits prior class/admission. The class is an NSD-signed per-resource assertion;
+NSD mounted tests remain responsible for proving its checked source custody.
+
+Regenerate only the new shared corpus, retain AC01-AC23, append AC24-AC32 and add
+the validly re-signed Gateway/tag-1 refusal with an unchanged accepted collection
+and positive ordinary control. Preserve every one of the 56 legacy fixtures and
+all v1 grants/inventory/report/Gateway encodings. Update D5a, consumer guidance
+and testkit. The untagged candidate remains 0.17.0; product adoption/qualification
+remains with NSD/ns owners. This resolution supersedes the earlier blocked
+provenance notes without changing the existing signer trust model. Full just qa
+passes with six build jobs: 690 workspace tests, 83 script tests, 3 doctests and
+all static/API gates. The corpus SHA-256 is
+`3e68e8f4b076e25da4667941018a245e53a48dea6a9cb966b118ae76f814e20b`.
+
+## 2026-11-18 [review]
+
+Correct the consumer Subnet sequence and API inventory to use the version-aware
+consumer decoder and preserve admission, signed validity and exact custody.
+The Gateway producer provenance review finding remains unresolved: the approved
+wire and current decision inputs contain no provider class. Required trusted
+producer/consumer provenance inputs need a defined authority source before a
+sound implementation can reject re-signed Gateway-origin data. No wire, source
+codec or fixture bytes are changed by this documentation correction. Full just
+qa passes with six build jobs: 686 workspace tests, 83 script tests, 3 doctests
+and all static/API gates. This result does not resolve the provenance blocker.
+
+## 2026-11-18 02:20 [feature]
+
+Prepare 0.17.0 with consumer-only subnet-routes v2 admission tags, strict codec,
+version-preserving decode and shared signed publication/context validation.
+Legacy v1 normalizes to SelectionRequired and cannot inherit cached automatic
+tags. Keep the legacy API and all provider grant, inventory, report and Gateway
+fixture bytes unchanged. Add independent canonical positive/negative vectors,
+all AC01-AC23 descriptions and signed source-publication mocks to the shared
+testkit corpus. The approved planning interface receives D5a; no product
+negotiation, host application or native LAN qualification is claimed here.
+Full just qa passes: 686 workspace tests, 83 script tests, 3 doctests and all
+static/API gates. All 56 preexisting fixture files are byte-identical. No tag or
+merge is performed.
+
 ## 2026-11-17 [fix]
 
 Correct the custody consumer transcript's directory bindings to use standard

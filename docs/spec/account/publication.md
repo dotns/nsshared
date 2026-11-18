@@ -443,7 +443,13 @@ accepted authority.
   [Subnet](subnet.md).
 - Family 4 `exit-grants` and `subnet-routes` use the recipient's current nodes
   source, while family 3 `egress-grants` uses its egress contribution source. See
-  [Subnet](subnet.md) and [grants](grants.md).
+  [Subnet](subnet.md) and [grants](grants.md). Consumer subnet-routes supports
+  v1/v2 through `decode_consumer_subnet_payload`; every replacement clears prior
+  per-route admission and provider class as well as routes/exclusions/bypasses/selection.
+  Classed v2 rejects Gateway + OrdinaryAutomatic before returning Replace; a
+  malformed entry never becomes withdrawal or a version advance. V1 entries
+  are always SelectionRequired with no provider class, including after a newer
+  v1 replaces v2.
 
 ## Subscription requests and stream delivery
 
