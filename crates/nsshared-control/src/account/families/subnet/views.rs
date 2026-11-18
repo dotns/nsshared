@@ -111,6 +111,15 @@ pub enum SubnetError {
     /// Unknown selection discriminant.
     #[error("unknown Subnet selection")]
     UnknownSelection,
+    /// Unknown consumer-only admission discriminant.
+    #[error("unknown Subnet admission")]
+    UnknownAdmission,
+    /// Unknown signed consumer provider class.
+    #[error("unknown Subnet provider class")]
+    UnknownProviderClass,
+    /// Automatic capture requires OrdinaryNode, IPv4 and whole-prefix Explicit.
+    #[error("invalid automatic Subnet selection")]
+    InvalidAutomatic,
     /// A prefix's length is outside its family's width.
     #[error("invalid Subnet prefix length")]
     InvalidPrefix,
@@ -258,7 +267,10 @@ pub(in crate::account) fn write_set(values: &[SubnetPrefix], out: &mut CborWrite
     }
 }
 
-fn read_count(input: &mut CborReader<'_>, maximum: usize) -> Result<usize, SubnetError> {
+pub(in crate::account) fn read_count(
+    input: &mut CborReader<'_>,
+    maximum: usize,
+) -> Result<usize, SubnetError> {
     input.array_up_to(maximum).map_err(|error| match error {
         CborError::ArrayLength { .. } => SubnetError::Bounds,
         other => other.into(),
@@ -279,7 +291,7 @@ fn validate_identity(value: &Identity) -> Result<(), SubnetError> {
 }
 
 impl SubnetRoute {
-    fn validate(&self) -> Result<(), SubnetError> {
+    pub(in crate::account) fn validate(&self) -> Result<(), SubnetError> {
         self.real.validate()?;
         self.mapped.validate()?;
         let matches = match (self.real.address, self.mapped.address) {
@@ -333,7 +345,7 @@ impl SubnetRoute {
         Ok(())
     }
 
-    fn write(&self, out: &mut CborWriter) -> Result<(), SubnetError> {
+    pub(in crate::account) fn write(&self, out: &mut CborWriter) -> Result<(), SubnetError> {
         let resource = self
             .resource
             .canonical()
@@ -357,7 +369,7 @@ impl SubnetRoute {
         Ok(())
     }
 
-    fn read(input: &mut CborReader<'_>) -> Result<Self, SubnetError> {
+    pub(in crate::account) fn read(input: &mut CborReader<'_>) -> Result<Self, SubnetError> {
         input.array(8)?;
         let resource =
             ServiceRef::decode(input.bytes_up_to(MAX_BYTES)?).map_err(SubnetError::M6Reference)?;

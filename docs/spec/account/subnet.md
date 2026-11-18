@@ -22,7 +22,7 @@ cannot substitute for each other.
 | Kind | Recipient | Payload | Replacement clears |
 | --- | --- | --- | --- |
 | `exit-grants` | provider | GrantPublication with Exit details | `routes,grants,exclusions,bypasses,selection` (primary family row) |
-| `subnet-routes` | client | standalone Subnet publication | `routes,exclusions,bypasses,selection` |
+| `subnet-routes` | client | consumer v1/v2 Subnet publication | `routes,exclusions,bypasses,selection` |
 | `provider-mappings` | provider | complete eligible mapping inventory | `mappings` |
 
 Authority and authenticated recipient scope are always supplied by the caller;
@@ -76,13 +76,129 @@ port, host binding or runtime state.
 
 ### Publication
 
-Kind `subnet-routes` carries the standalone complete route view
-(`SubnetPublication`) encoded as
+The legacy v1 `subnet-routes` complete route view
+(`SubnetPublication`) is encoded as
 `[1, 4, nsd_id, network_id, recipient, revision, routes]`. IDs use M6 `Id`;
 recipient, provider and client use M6 `Identity` with validated full Ed25519
 keys; revision is positive. A complete empty routes array withdraws all routes
 within this scope. Missing, partial or malformed publications fail. Grants,
 payer and incarnation are separate contracts ([grants.md](grants.md)).
+
+### Consumer admission v2 (Amendment 2026-11-18)
+
+The consumer-only `ConsumerSubnetPublicationV2` has its own version constant
+`CONSUMER_SUBNET_VERSION = 2`, independent of `account::SCHEMA`:
+
+```text
+[2, 4, nsd_id:bstr16, network_id:bstr16, recipient:bstr32, revision:uint,
+ [[admission:uint, provider_class:uint, SubnetRouteV1]...]]
+```
+
+Each route is the inline unchanged eight-element array below. Admission
+`SelectionRequired = 0` requires a separate current committed Select before
+capture; this includes selected Gateway inputs and unselected candidates.
+`OrdinaryAutomatic = 1` records NSD's successful ordinary Subnet admission
+without Select, under personal_auto or an exact policy_required grant.
+`SubnetProviderClass` is signed per-resource provenance: `Gateway = 0` or
+`OrdinaryNode = 1`, bound to this exact route alongside admission. Gateway
+requires SelectionRequired, including whole-prefix Explicit routes and after
+Clear. OrdinaryAutomatic requires OrdinaryNode, IPv4 and `Explicit([real])`
+whole-prefix selection. Default, empty, partial and IPv6 automatic selections
+fail. OrdinaryNode + SelectionRequired is valid and remains selection-only.
+All existing route validation, 256-route/1-MiB bounds and strict full-ServiceRef ordering apply. Unknown
+versions/tags, omitted tags, byte-string-wrapped routes, wrong arity,
+nonminimal CBOR, duplicates, unsorted or trailing input reject the whole update.
+Entry arity is exactly three. Unknown, absent, non-integer or nonminimal classes
+fail; the unmerged two-element v2 draft is rejected without retrying v1. There
+is no default class, inference from tag, pair normalization, partial acceptance
+or conversion of failure to withdrawal.
+
+`ConsumerSubnetPublication::decode` preserves V1/V2. Its `entries()` iterator
+returns `(admission, Option<SubnetProviderClass>, route)`: every v1 entry is
+SelectionRequired/None, while v2 retains its explicit signed class. It never
+infers a v1 class or consults cached tags/classes.
+`PublicationEvent::decode_consumer_subnet_payload` uses this result and checks
+recipient and envelope/payload revision equality, plus nodes/Snapshot and
+Network for v2. V1 retains its existing decoder contract; callers validate
+both versions against independently accepted membership with
+`validate_routing_context`.
+Shared publication decisions and routing membership validation use that API.
+The legacy `decode_subnet_payload` still returns only `SubnetPublication` and
+strictly refuses v2. Provider `GrantDetails::Exit`, its embedded
+`SubnetPublication`, inventory, report, account schema and signed envelope
+remain v1, with byte-identical existing fixtures.
+
+`ConsumerSubnetEntry::new` validates class/admission and existing route fields;
+`gateway` constructs Gateway + SelectionRequired. Publication canonical encoding
+revalidates constructed or mutated entries. Changing only a Gateway entry's
+admission to OrdinaryAutomatic therefore refuses encoding. These constructors
+validate assertions; they do not authenticate NSD database contents.
+
+Decoding a tag or class does not establish provider custody or authorization.
+NSD must join tag 1 to the exact ordinary D1 provider, resource/client/provider/prefixes,
+current permission/source/runtime/Applied cut and reconciled active grant.
+NSD derives Gateway class from accepted association/floor/profile or Gateway
+machine custody, even for an associated resource on a Connector identity.
+OrdinaryNode requires positive ordinary report/allocation, exact active mapping
+and current provider source, Connector kind and D1 custody; absence from a
+Gateway catalogue alone is insufficient. Classification and admission travel
+through compilation, reconciliation, publication reuse and commit-time fencing;
+contradictory classes for the same tuple fail closed. The class is an NSD-signed
+assertion, not independent proof of its database. Shared validation rejects
+Gateway + tag 1; it cannot detect a trusted signer falsely changing both class
+and tag to a valid OrdinaryNode + tag 1 pair. NSD mounted tests must prove that
+classification boundary; consumers need no separate class lookup.
+
+Gateway inputs always use tag 0. Producer construction must derive admission
+from checked input provenance bound to the exact admitted tuple and reconciled
+ordinary grant, rather than a mutable tag. Every Gateway kind remains
+selection-only, including after Clear. Identical explicit/automatic inputs
+deduplicate preserving tag 1; contradictory custody fails closed. Consumers must
+preserve verified admission, signed validity and exact collection/source/connection
+custody through their typed application path. Never infer automatic admission
+from CIDRs, owners, catalogue absence, identifiers, grant revisions or order.
+
+`SUBNET_ROUTES_V2_CAPABILITY` names `subnet_routes.v2`, runtime format support
+only, independent of `node_subnet_provider.v1`. Require the token in both the
+current runtime-bound authenticated list and current accepted ordered runtime
+declaration for the exact NodeBinding/registration/runtime/source custody.
+Saved enrollment, metadata, a materialized bit or a prior runtime cannot
+negotiate v2. Use v1 until this proof exists; withdraw/rebind/stop returns to
+v1. Advertise support only in products with complete verification and capture
+application/retirement. No new declaration operation or schema is introduced.
+
+Replacement of either format replaces every entry, admission and provider class
+for the same logical key; monotonic versions/tombstones persist across format changes.
+A newer v1 or tag-1-to-0 update removes automatic ownership. Omission removes
+only the affected resource. Typed empty v1/v2 or authenticated empty outer
+payload withdraws the exact collection, including automatic ownership. Cached
+tags/classes never survive replacement, and a v1 replacement exposes no class.
+Clear removes explicit ownership while an independently current automatic
+ordinary resource remains. Gateway
+Select/default/Clear, provider grants, incarnations and payer consent keep
+their existing rules.
+
+Consumers must key application by resource and distinguish explicit selection
+from automatic resource custody. Late apply/cleanup/return work from an older
+version, resource or retired owner cannot publish readiness or adopt/delete
+current work. Exclusive expiry (`now >= expires_seconds`), source/connection
+loss and relevant peer/WG loss retire authority, routes and return claims;
+transport failure alone preserves unexpired current authority. The automatic
+tag does not extend provider grant expiry or the 35-second pending continuity
+bound. Host application, safe alias allocation and peer/WG joins remain product
+obligations, including multiple independent same-CIDR namespaces.
+
+The independent testkit corpus is
+`crates/nsshared-testkit/tests/vectors/subnet-routes-v2/shared-vectors.json`,
+exported by `nsshared_testkit::consumer_subnet::shared_vectors()`. It retains
+all baseline cases and AC01-AC32, adds canonical positive/negative payloads and
+deterministic signed source-publication mocks, and imports the existing
+`subnet-explicit` route for AC20. Literal fixture ServiceRefs are codec-only;
+mounted producers allocate real resources. Shared tests qualify codec,
+class/admission combinations, the validly re-signed Gateway rejection,
+signature/context, ordering and version normalization. Product mounted tests
+must separately qualify permission/negotiation, host application, delayed work,
+Clear, exclusive expiry and native TCP/UDP/Echo; these mocks do not qualify them.
 
 ### Routes
 
@@ -169,12 +285,18 @@ view alone cannot authorize service.
 2. Call `PublicationEvent::validate_routing_context` with the independently
    retained identity and `nsshared_control::account::control::MembershipScope`
    before installation.
-3. `PublicationEvent::decode_grant_payload` and
-   `PublicationEvent::decode_subnet_payload` select by exact kind, compare
-   payload envelope facts and expose the owning types.
+3. Use `PublicationEvent::decode_grant_payload` for provider grants and
+   `PublicationEvent::decode_consumer_subnet_payload` for consumer routes. The
+   consumer result preserves V1/V2 and each entry's verified admission and optional
+   provider class; every v1 entry normalizes to SelectionRequired/None. Preserve the event's signed validity,
+   exact source/delivery/connection custody and version through application.
+   `PublicationEvent::decode_subnet_payload` remains the legacy v1-only API and
+   rejects v2; it must not be used by a v2 consumer.
 
 The generic publication decision refuses malformed routing payloads before any
-version can advance. Source decisions enforce nodes versus egress ownership.
+version can advance. A tag does not replace producer provenance checks: Gateway
+inputs must never be relabeled OrdinaryAutomatic. Source decisions enforce nodes
+versus egress ownership.
 `FamilyRegistry::replacement(4, "subnet-routes")` exposes the per-kind exact
 replacement rule; canonical family registry bytes retain the primary family row.
 
@@ -332,18 +454,22 @@ Code (crate `nsshared-control`, public items at `nsshared_control::account::subn
 | Area | Source | Public items |
 | --- | --- | --- |
 | Prefixes, selection, publications | `crates/nsshared-control/src/account/families/subnet/views.rs` | `SubnetPrefix`, `SubnetSelection`, `SubnetRoute`, `SubnetPublication`, `SubnetProxyCoverage`, `SelectedSubnetRoute`, `SubnetError`, `MAX_SUBNET_ROUTES`, `MAX_SUBNET_PREFIXES`, `MAX_SELECTED_PREFIXES` |
+| Consumer admission and class | `crates/nsshared-control/src/account/families/subnet/consumer.rs` | `ConsumerSubnetEntry`, `ConsumerSubnetPublicationV2`, `ConsumerSubnetPublication`, `SubnetAdmission`, `SubnetProviderClass`, `CONSUMER_SUBNET_VERSION`, `SUBNET_ROUTES_V2_CAPABILITY` |
 | Provider reports | `crates/nsshared-control/src/account/families/subnet/report.rs` | `NodeSubnetRouteReport`, `NodeSubnetRouteReportResponse`, `SubnetRouteOffer`, `SubnetRouteAllocation`, `SubnetReportAuthority`, `SubnetMappingAuthority`, `SubnetAllocationHistory`, `RetainedSubnetReport`, `SubnetReportDecision`, `SubnetReportError`, `decide_subnet_report`, `MAX_SUBNET_OFFERS` |
 | Provider mappings | `crates/nsshared-control/src/account/families/subnet/mapping.rs` | `ProviderMapping`, `ProviderMappings`, `MAX_PROVIDER_MAPPINGS` |
 
 Routing payload decoding is at `nsshared_control::account::publication::PublicationEvent`
-(`decode_grant_payload`, `decode_subnet_payload`,
+(`decode_grant_payload`, `decode_consumer_subnet_payload`,
 `decode_provider_mapping_payload`, `validate_routing_context`); replacement
 rules are at `nsshared_control::account::publication::FamilyRegistry::replacement`.
+`decode_subnet_payload` is retained as the legacy v1-only consumer API; it
+rejects v2 and must not discard v2 admission by substituting a v1 route view.
 
 Tests and vectors:
 
 | Contract | Test module | Vectors |
 | --- | --- | --- |
+| Classed v2 and v1 normalization | `account::subnet::consumer` | `crates/nsshared-testkit/tests/vectors/subnet-routes-v2/shared-vectors.json` (AC01-AC32; independent signed class, tag and rejection controls) |
 | Prefixes, selection, coverage | `account::subnet::selection` | `crates/nsshared-control/tests/vectors/account/subnet/selection.vec` |
 | Exit grants and client route views | `account::subnet::views` | `crates/nsshared-control/tests/vectors/account/subnet/views.vec` |
 | Provider reports | `account::subnet::report` | `crates/nsshared-control/tests/vectors/account/subnet/report.vec` |

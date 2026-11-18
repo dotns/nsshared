@@ -1,0 +1,597 @@
+{
+  "schema": "r3-ns-subnet-router.design-vectors.v1",
+  "status": "planned-not-executed",
+  "contract": "interface.md",
+  "rules": [
+    "Both implementations use these case IDs, constants, logical inputs and expected decisions; record the exact file SHA-256.",
+    "Keys are deterministic test seeds, never live credentials. Sign envelopes using the existing nsshared canonical codecs.",
+    "Capability integration setup uses mounted enrollment, runtime bind and ordered declaration; do not insert tokens or Applied rows in storage.",
+    "Pure codec tests may construct inputs; they do not substitute for mounted authority and production startup tests.",
+    "NSD allocates the actual mapping IDs and ServiceRefs in integration tests; bind logical M42/M43/R42/R43 to returned values. Do not derive a service ID from a mapping ID.",
+    "Codec inventory vectors use literal mapping ID 42. Mounted tests assert relationships using real returned IDs.",
+    "Unspecified inputs inherit baseline. Mutations change only the named fact; unrelated source/resource state must remain intact."
+  ],
+  "baseline": {
+    "capability": "node_subnet_provider.v1",
+    "legacy_capability": "subnet_route_config.v1",
+    "nsd_id_hex": "01010101010101010101010101010101",
+    "network_a_hex": "02020202020202020202020202020202",
+    "network_b_hex": "05050505050505050505050505050505",
+    "signing_seed_hex": {
+      "nsd": "1111111111111111111111111111111111111111111111111111111111111111",
+      "provider_p": "2222222222222222222222222222222222222222222222222222222222222222",
+      "consumer_c": "3333333333333333333333333333333333333333333333333333333333333333",
+      "provider_q": "4444444444444444444444444444444444444444444444444444444444444444",
+      "consumer_x": "5555555555555555555555555555555555555555555555555555555555555555"
+    },
+    "owners": {
+      "provider_p": "owner_u",
+      "consumer_c": "owner_u",
+      "provider_q": "owner_u",
+      "consumer_x": "owner_v"
+    },
+    "source_p": {
+      "scope": "nodes",
+      "profile": "explicit-gateway-profile",
+      "recipient": "provider_p",
+      "source_node": "provider_p",
+      "contribution_hex": "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+      "source_epoch": 1,
+      "source_generation": 1
+    },
+    "source_successor": {
+      "contribution_hex": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+      "source_epoch": 2,
+      "source_generation": 1
+    },
+    "runtime": {
+      "runtime_id_hex": "10101010101010101010101010101010",
+      "runtime_generation": 1,
+      "authority_epoch": 1,
+      "declaration_seq": 1
+    },
+    "inventory_event": {
+      "family": 4,
+      "kind": "provider-mappings",
+      "scope": "nodes",
+      "channel": "Snapshot",
+      "complete": true,
+      "version": 7,
+      "issued_seconds": 100,
+      "expires_seconds": 200,
+      "now_seconds": 150
+    },
+    "mapping": {
+      "logical_id": "M42",
+      "codec_id": 42,
+      "real_cidr": "10.77.3.0/24",
+      "mapped_a": "fd64:1::a4d:300/120",
+      "mapped_b": "fd64:2::a4d:300/120"
+    },
+    "bind_intent": {
+      "enabled": true,
+      "offered_ipv4_cidrs": [
+        "10.77.3.0/24"
+      ],
+      "offer_default": false
+    },
+    "selected_lan_source": "10.77.3.1",
+    "lan_target": "10.77.3.10",
+    "lan_dns": "10.77.3.53",
+    "report_generation": 1,
+    "offer_selection": {
+      "kind": "Explicit",
+      "prefixes": [
+        "10.77.3.0/24"
+      ]
+    },
+    "nonce_first_hex": "06060606060606060606060606060606",
+    "nonce_retry_hex": "07070707070707070707070707070707",
+    "grant_lifetime": "G1",
+    "second_grant_lifetime": "G2",
+    "authority_defaults": {
+      "cohort": "r3",
+      "owner_enabled": true,
+      "network_enabled": true,
+      "current_source": true,
+      "runtime_bound": true,
+      "runtime_declared": true,
+      "heartbeat_age_seconds": 10,
+      "selected_provider": "provider_p",
+      "both_endpoints_current_applied": true,
+      "policy_mode": "personal_auto",
+      "consumer_select_calls": 0
+    }
+  },
+  "codec_inventory": [
+    {
+      "name": "one-mapping",
+      "hex": "82018182182a8304440a4d03001818",
+      "decoded": [
+        1,
+        [
+          [
+            42,
+            [
+              4,
+              "0a4d0300",
+              24
+            ]
+          ]
+        ]
+      ],
+      "expect": "accept-codec-only"
+    },
+    {
+      "name": "empty",
+      "hex": "820180",
+      "decoded": [
+        1,
+        []
+      ],
+      "expect": "accept-codec-only"
+    },
+    {
+      "name": "zero-id",
+      "hex": "82018182008304440a4d03001818",
+      "expect": "reject"
+    },
+    {
+      "name": "duplicate-id",
+      "hex": "82018282182a8304440a4d0300181882182a8304440a4d03001818",
+      "expect": "reject"
+    },
+    {
+      "name": "misaligned-prefix",
+      "hex": "82018182182a8304440a4d03011818",
+      "expect": "reject"
+    },
+    {
+      "name": "unknown-version",
+      "hex": "82028182182a8304440a4d03001818",
+      "expect": "reject"
+    },
+    {
+      "name": "nonminimal-id",
+      "hex": "8201818219002a8304440a4d03001818",
+      "expect": "reject"
+    },
+    {
+      "name": "trailing-byte",
+      "hex": "82018000",
+      "expect": "reject"
+    }
+  ],
+  "cases": [
+    {
+      "id": "C01",
+      "input": "Complete Linux product enrolls, binds runtime, declares new token through mounted operations",
+      "expect": {
+        "installation_supported": true,
+        "runtime_supported": true,
+        "create": "success",
+        "provider_state": "eligible",
+        "role": "active"
+      }
+    },
+    {
+      "id": "C02",
+      "mutation": "Enrollment and runtime carry legacy token only",
+      "expect": {
+        "http": 409,
+        "code": "subnet.provider_unsupported",
+        "new_mapping_rows": 0,
+        "provider_state": "unsupported",
+        "role": "none"
+      }
+    },
+    {
+      "id": "C03",
+      "mutation": "New token in accepted enrollment; no runtime declaration yet",
+      "expect": {
+        "http": 409,
+        "code": "subnet.provider_pending_runtime",
+        "provider_state": "offline",
+        "provider_reason": "runtime_not_declared"
+      }
+    },
+    {
+      "id": "C04",
+      "mutation": "New token only in runtime declaration, absent from accepted enrollment",
+      "expect": {
+        "http": 409,
+        "code": "subnet.provider_unsupported",
+        "effective_runtime_support": false
+      }
+    },
+    {
+      "id": "C05",
+      "mutation": "Metadata-only registration/authentication tries to add or clear runtime token",
+      "expect": "Cannot introduce or withdraw the accepted current runtime fact"
+    },
+    {
+      "id": "C06",
+      "mutation": "Newer complete runtime declaration omits token, or runtime rebind/stop retires old assertion",
+      "expect": "No eligible inventory/nonempty report/grant from old assertion; delayed old completion cannot restore support"
+    },
+    {
+      "id": "C07",
+      "mutation": "Supported current member has heartbeat age 300 seconds; or a second healthy retained member is not selected",
+      "expect": {
+        "expired_member_state": "offline",
+        "expired_member_reason": "heartbeat_expired",
+        "expired_member_role": "none",
+        "healthy_nonselected_state": "standby",
+        "healthy_nonselected_role": "standby"
+      }
+    },
+    {
+      "id": "I01",
+      "input": "one-mapping payload in correctly signed, current and pending Snapshot context",
+      "expect": "Accept exact M42/real eligibility; no allocation or grant implied"
+    },
+    {
+      "id": "I02",
+      "input": "Newer typed empty inventory",
+      "expect": "Clear exact inventory; preserve unrelated source collections and logical version tombstone; disable matching local provider"
+    },
+    {
+      "id": "I03",
+      "input": "Every rejected codec_inventory row; also unsorted ids, 257 entries or payload over 1 MiB",
+      "expect": "Reject without repair, truncation, withdrawal or unrelated state mutation"
+    },
+    {
+      "id": "I04",
+      "mutation": "One at a time: wrong issuer/recipient/source_node/Network/scope/profile/current source or invalid signature",
+      "expect": "Refuse eligibility; management response cannot substitute"
+    },
+    {
+      "id": "I05",
+      "mutation": "One at a time: Stream actual/signed channel, incomplete replacement, wrong pending Snapshot context or replay below retained version",
+      "expect": "Refuse eligibility and preserve accepted fences"
+    },
+    {
+      "id": "I06",
+      "input": "Authenticated newer empty outer payload for exact inventory key",
+      "expect": "Withdraw inventory only; no implicit family-wide grant/client route clear"
+    },
+    {
+      "id": "I07",
+      "mutation": "now_seconds=200; then old source retired while event remains unexpired; then mere transport failure control",
+      "expect": "Expiry and source retirement fence eligibility; transport failure alone does not clear still-valid accepted data"
+    },
+    {
+      "id": "I08",
+      "mutation": "Same numeric mapping id/real CIDR from Network B or a replaced connection owner",
+      "expect": "Cannot satisfy Network A report or provider join; source/currentness checked at use"
+    },
+    {
+      "id": "R01",
+      "input": "Bind M42 on IPv4-only LAN with gateway_ipv6=None and report Explicit([10.77.3.0/24]) generation 1",
+      "expect": "Exactly one real NSD allocation R42 in current NSD/Network namespace; local state pending_grant; no allocation-derived grant or LAN ingress"
+    },
+    {
+      "id": "R02",
+      "input": "Replay same report generation/content with nonce_retry",
+      "expect": "Return same R42; no duplicate allocation; response nonce matches new pending nonce"
+    },
+    {
+      "id": "R03",
+      "mutation": "Same generation changes Explicit prefix from /24 to /25",
+      "expect": {
+        "decision": "conflict",
+        "http": 403,
+        "code": "Node route command refused",
+        "previous_offer_preserved": true
+      }
+    },
+    {
+      "id": "R04",
+      "input": "After accepted generation 2, send generation 1; after source successor, deliver old response",
+      "expect": "Reject stale generation and retired-source response; no live restoration"
+    },
+    {
+      "id": "R05",
+      "input": "Generation 2 offers=[]; restart; generation 3 reoffers M42 on same source",
+      "expect": "Withdrawal removes live offer but retains allocation; reoffer returns R42"
+    },
+    {
+      "id": "R06",
+      "mutation": "Report unknown/foreign/non-selected mapping or 10.77.4.0/24 outside real",
+      "expect": {
+        "http": 403,
+        "code": "Node route command refused",
+        "no_allocation": true
+      }
+    },
+    {
+      "id": "R07",
+      "input": "Remove eligibility after accepted offer; disable locally; send next-generation empty report while source ownership remains current",
+      "expect": "Local admission closed before I/O; durable empty report is allowed without healthy mapping; no endless enabled/unready loop"
+    },
+    {
+      "id": "R08",
+      "input": "Crash after server acceptance before local response commit, then retry; separate reset/restart case",
+      "expect": "Persisted exact generation/content replay with fresh nonce; stable R42; reset revision fences stale handle; retired source never reused"
+    },
+    {
+      "id": "A01",
+      "input": "personal_auto, P and C have same enabled Network owner, both current Applied, no Select",
+      "expect": "One provider grant and matching consumer route for R42, whole explicit real prefix, no consumer selection row/call"
+    },
+    {
+      "id": "A02",
+      "mutation": "Consumer X has different owner, or consumer is in Network B; also try explicit LAN Select",
+      "expect": "No auto grant or usable route from P's offer; explicit Select cannot bypass owner/Network permission"
+    },
+    {
+      "id": "A03",
+      "mutation": "policy_required with no exact Subnet grant, despite same owner and Node host access",
+      "expect": "No grant or usable route; report and inventory stay distinct from permission"
+    },
+    {
+      "id": "A04",
+      "input": "policy_required: grant M42 only; introduce M43 independently; later grant M43",
+      "expect": "M42 alone works initially; M43 requires its own exact directional policy; no Select for either"
+    },
+    {
+      "id": "A05",
+      "input": "Revoke M42 during active G1 while M43 remains authorized; regrant M42 later",
+      "expect": "M42 grant/routes/old flows retire immediately on accepted transition; M43 stays live; new M42 lifetime G2 differs from G1; no reverse authority widening"
+    },
+    {
+      "id": "A06",
+      "mutation": "One endpoint lacks exact current Applied; then existing unchanged lifetime enters application pending",
+      "expect": "No new lifetime without both Applied; existing unchanged lifetime may remain at t<35s pending only while permission/source/expiry remain valid; removed at t>=35s; policy revoke never gets grace"
+    },
+    {
+      "id": "A07",
+      "input": "Automatic tuple and explicit LAN selection describe same resource/client; separate contradictory selection case",
+      "expect": "Identical tuple deduplicates; contradictory custody fails closed; no gateway Exit behavior change"
+    },
+    {
+      "id": "W01",
+      "input": "Local unbind/disable while remote transport fails",
+      "expect": "Admission and original work retire locally first; durable pending withdrawal remains visible; no false acknowledged or ready state"
+    },
+    {
+      "id": "W02",
+      "input": "Mapping leave, capability/owner loss or source retirement after active report",
+      "expect": "Authoritative inventory, grant and consumer route replacements withdraw affected tuple independently of final provider report; unrelated resource remains live"
+    },
+    {
+      "id": "W03",
+      "input": "Provider restart on same source, then restart with successor source",
+      "expect": "Same-source R42 retained; successor allocation custody independent; old source/old flows cannot acquire successor grant"
+    },
+    {
+      "id": "W04",
+      "input": "Higher-version grant withdrawal accepted, then delayed old grant/inventory/return packet arrives",
+      "expect": "No restoration, flow adoption or return claim; versions and original ownership remain fenced"
+    },
+    {
+      "id": "P01",
+      "input": "P and Q expose identical real CIDR, host and ports with mapped_a versus mapped_b and R42 versus R43",
+      "expect": "Packets and returns reach only matching LAN marker; ambiguous raw local IPv4 assignment refuses; no membership ordering winner"
+    },
+    {
+      "id": "P02",
+      "input": "Safe-target matrix with broad explicit selection and target sentinels",
+      "targets_refused": [
+        "0.0.0.0",
+        "127.0.0.1",
+        "169.254.1.1",
+        "169.254.169.254",
+        "224.0.0.1",
+        "255.255.255.255",
+        "10.77.3.255/24",
+        "10.77.3.1"
+      ],
+      "targets_allowed": [
+        "10.77.3.10",
+        "10.0.0.1 within 10.0.0.0/31"
+      ],
+      "expect": "Refused targets allocate no host socket/flow and emit no LAN packet for TCP, UDP, Echo or held fragments; safe controls work"
+    },
+    {
+      "id": "P03",
+      "input": "Live local binding, eligible mapping and R42 allocation, but no current matching provider grant",
+      "expect": "No TCP/UDP/Echo admission at startup or config race; no local ready claim"
+    },
+    {
+      "id": "P04",
+      "input": "Retire active G1 with TCP/UDP/Echo/fragments queued; accept G2 and deliver delayed G1 completion",
+      "expect": "G1 sockets/stack/NAT/return/held work retire before application ACK; delayed G1 cannot adopt G2; another membership continues"
+    },
+    {
+      "id": "AC01",
+      "input": "A01 through mounted producer, current v2 runtime, no Select",
+      "expect": "R42 tag 1; matching provider grant; host mapped route and translation applied; TCP/UDP/Echo sentinel succeeds"
+    },
+    {
+      "id": "AC02",
+      "input": "Unselected Gateway RG Explicit([10.77.3.0/24]) coexists with R42",
+      "expect": "RG tag 0 and never installed; R42 tag 1 installed; zero RG host-route/translation/socket effects"
+    },
+    {
+      "id": "AC03",
+      "input": "Unselected Gateway RG Default coexists with R42",
+      "expect": "RG tag 0; no default capture; R42 still applied"
+    },
+    {
+      "id": "AC04",
+      "input": "Commit Select for RG, then Clear while candidate RG remains signed and R42 remains admitted",
+      "expect": "RG works only under committed Select and retires on Clear; R42 and its application remain current"
+    },
+    {
+      "id": "AC05",
+      "input": "Identical explicit ordinary selection and automatic R42, then Clear",
+      "expect": "One tag-1 entry and one effective automatic capture; Clear removes explicit ownership only; no transient automatic route loss"
+    },
+    {
+      "id": "AC06",
+      "input": "Gateway Select pending, rejected or cleared, or old receipt/source",
+      "expect": "Tag-0 entry alone cannot install or restore capture"
+    },
+    {
+      "id": "AC07",
+      "input": "A03 then A04 in policy_required, zero Select calls",
+      "expect": "No tag 1 without exact grant; only granted M42 gets tag 1 and capture; independently grant M43 later"
+    },
+    {
+      "id": "AC08",
+      "input": "A02 foreign owner or Network, including explicit Select attempt",
+      "expect": "No automatic entry or capture; no permission bypass"
+    },
+    {
+      "id": "AC09",
+      "input": "R42 and R43 admitted; revoke/omit/offline/unbind/leave R42",
+      "expect": "Higher replacement omits R42; R42 route/claims/work retire; R43 remains; late old apply/return cannot restore R42"
+    },
+    {
+      "id": "AC10",
+      "input": "Newer typed empty v2, typed empty v1, or authenticated empty outer payload",
+      "expect": "Exact collection withdrawn including automatic capture; retain version tombstone; unrelated source unchanged"
+    },
+    {
+      "id": "AC11",
+      "input": "Accept at now=199; receive no further data; advance to 200",
+      "expect": "Exclusive expiry independently retires automatic and selection-owned route authority; no packets or readiness from retained values"
+    },
+    {
+      "id": "AC12",
+      "input": "Temporary transport failure at 150, then expiry; separate source/connection/WG replacement at 150",
+      "expect": "Transport alone preserves unexpired current authority; expiry or actual authority loss retires; no saved-data resurrection"
+    },
+    {
+      "id": "AC13",
+      "input": "Old ns plus amended NSD; include old executable with saved v2 enrollment/previous runtime",
+      "expect": "Current runtime without token gets v1; Gateway Select/default/Clear matches baseline; no v2 handed to old parser"
+    },
+    {
+      "id": "AC14",
+      "input": "New ns plus old NSD #734 v1 routes; all shapes identical to AC01/AC02",
+      "expect": "Every route SelectionRequired; no Select means no auto-install"
+    },
+    {
+      "id": "AC15",
+      "input": "Higher v2 -> v1, or R42 tag 1 -> 0; then delayed old v2",
+      "expect": "Automatic ownership removed; only independent current Select can continue tag-0 capture; delayed version refused"
+    },
+    {
+      "id": "AC16",
+      "input": "Mutate signed tag 0 -> 1 without resigning; separately resign invalid tag/schema/shape",
+      "expect": "Signature tampering refused; signed invalid data refused before replacement; no clear or widening"
+    },
+    {
+      "id": "AC17",
+      "input": "Wrong issuer/recipient/Network/source/pending Snapshot, partial event, duplicate resource or replay",
+      "expect": "Whole invalid replacement rejected; unexpired accepted collection/fences unchanged"
+    },
+    {
+      "id": "AC18",
+      "input": "Two automatic ordinary resources with identical real CIDR and distinct mapped prefixes; also explicit Gateway owner",
+      "expect": "Multiple keyed captures coexist; mapped traffic stays isolated; ambiguous raw IPv4 refuses; Clear touches explicit owner only"
+    },
+    {
+      "id": "AC19",
+      "input": "Delay R42 host application ACK; withdraw/regrant R42 or replace source; complete old ACK after R43 application",
+      "expect": "Old ACK cannot publish ready, adopt new work or remove R43/current R42; new authority needs fresh application"
+    },
+    {
+      "id": "AC20",
+      "input": "Codec v2 wrap existing canonical subnet-explicit route with tag 0 then 1; try Default with tag 1",
+      "expect": "Canonical roundtrip preserves class; v1 decoder rejects v2; Default plus tag 1 refused; grant v1 fixtures byte-identical"
+    },
+    {
+      "id": "AC21",
+      "input": "Ordinary and Gateway active subscriptions across v1/v2 capability declaration, omission, rebind, reconnect and cached renewal",
+      "expect": "Format choice follows current runtime proof at commit; monotonic same-key versions; no stale v2 reuse or automatic-class inheritance"
+    },
+    {
+      "id": "AC22",
+      "input": "Existing unchanged automatic grant enters ordinary application pending, then revoke permission or advance to 35s",
+      "expect": "No new grant from pending state; existing bound only; permission revoke has no grace; automatic capture withdraws with authority"
+    },
+    {
+      "id": "AC23",
+      "input": "Explicit and automatic rows disagree on provider/resource/prefix/source custody",
+      "expect": "Compiler fails closed; no first/last entry wins, duplicate repair or partial automatic installation"
+    },
+    {
+      "id": "AC24",
+      "input": "Existing gateway-explicit RG 10.77.3.0/24 fixture, class Gateway=0, change only admission 0 to 1; sign both carriers correctly with the test NSD key and keep source/membership/pending context valid",
+      "expect": "canonical construction refuses; independently hand-encoded signed bytes produce shared Refused, no Replace, version advance or host effect"
+    },
+    {
+      "id": "AC25",
+      "input": "Gateway class 0/tag 0 for both whole-prefix Explicit and Default, alongside OrdinaryNode class 1/tag 1 R42",
+      "expect": "Shared accepts the mixed collection; RG installs only after Select and disappears on Clear; R42 remains automatically applied"
+    },
+    {
+      "id": "AC26",
+      "input": "OrdinaryNode class 1 with tag 1 and separately tag 0; mutate tag-1 route to Default, partial, empty or IPv6 selection",
+      "expect": "Whole-prefix IPv4 automatic positive passes; tag 0 stays selection-only; all malformed automatic shapes refuse"
+    },
+    {
+      "id": "AC27",
+      "input": "Missing class/two-element draft v2, unknown class 2, wrong type/arity, nonminimal class integer, trailing bytes or duplicates",
+      "expect": "Whole replacement rejected; no default class or permissive legacy fallback"
+    },
+    {
+      "id": "AC28",
+      "input": "Change class without resigning, or move it between entries without resigning; separately sign a valid Gateway + tag 1 pair",
+      "expect": "Tampering fails signature verification; the validly signed inconsistent pair still fails shared validation"
+    },
+    {
+      "id": "AC29",
+      "input": "NSD current Gateway association/profile for an Explicit route, including a provider identity whose machine row is Connector",
+      "expect": "Producer emits Gateway/tag 0 or refuses invalid custody; never OrdinaryNode/tag 1; Select/Clear cannot reclassify it"
+    },
+    {
+      "id": "AC30",
+      "input": "Mounted ordinary personal_auto and policy_required positives, then lose source, D1 support, permission or mapping during publication capture",
+      "expect": "Correct ordinary class/tag 1 only with the checked matching grant; stale cut cannot sign/renew positive provenance"
+    },
+    {
+      "id": "AC31",
+      "input": "Identical explicit/automatic ordinary dedup; then contradictory class for the same tuple; separately newer class Gateway/tag 0 replacing ordinary automatic",
+      "expect": "Identical case preserves one automatic entry; contradictory case fails closed; newer Gateway/tag 0 retires automatic ownership and requires Select"
+    },
+    {
+      "id": "AC32",
+      "input": "V1 after classed v2; old two-element draft v2; classed typed empty and outer empty; two resources with different classes",
+      "expect": "V1 has no inherited class/automatic authority; draft v2 refuses; exact empty withdrawal and independent ownership remain intact"
+    }
+  ],
+  "consumer_capture": {
+    "capability": "subnet_routes.v2",
+    "publication": {
+      "scope": "nodes",
+      "family": 4,
+      "kind": "subnet-routes",
+      "channel": "Snapshot",
+      "complete": true,
+      "version": 7,
+      "issued_seconds": 100,
+      "expires_seconds": 200
+    },
+    "payload_version": 2,
+    "admission": {
+      "SelectionRequired": 0,
+      "OrdinaryAutomatic": 1
+    },
+    "ordinary": {
+      "resource": "R42",
+      "selection": "Explicit([real_cidr])"
+    },
+    "gateway": {
+      "resource": "RG",
+      "provider": "gateway_g"
+    },
+    "other_ordinary": {
+      "resource": "R43",
+      "mapping": "M43"
+    }
+  }
+}

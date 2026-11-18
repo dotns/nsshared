@@ -55,7 +55,7 @@
 
 > Historical Mesh plan entries are retained as implementation records. Standalone Mesh removal is tracked in [PLAN-019](PLAN-019.md).
 
-> Updated: 2026-09-18
+> Updated: 2026-11-18
 
 ## Usage
 
@@ -204,3 +204,7 @@ Each plan is a single line linking to its detail file. All detailed information 
 - [x] [**20261117-1350-relay-custody-report Relay custody acquisition contract**](20261117-1350-relay-custody-report.md) `2026-11-17`
 
 - [x] [**20261117-1421-custody-binding-base64 Standard Base64 custody transcript**](20261117-1421-custody-binding-base64.md) `2026-11-17`
+
+- [x] [**Consumer subnet-routes v2 admission**](20261118-0220-consumer-subnet-routes-v2.md)
+
+- [x] [**Guard consumer Subnet admission provenance**](20261118-0234-subnet-producer-provenance.md)
