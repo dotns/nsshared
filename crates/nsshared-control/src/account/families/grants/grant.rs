@@ -2,7 +2,7 @@
 
 use crate::{
     account::AccountError, account::MAX_BYTES, account::MAX_IDENTITIES, account::SCHEMA,
-    account::codec::identity, account::grants::authority::RetiredGrant,
+    account::codec::identity, account::grants::authority::ResourceAuthority,
     account::grants::payer::Payer, account::grants::payer::payer,
     account::grants::payer::read_payers, account::grants::payer::write_payers,
     account::limits::MAX_TEXT_BYTES, account::node::GrantIncarnation,
@@ -470,29 +470,31 @@ impl GrantPublication {
         Ok(value)
     }
 
-    /// Checks replacement against complete previous content and retained retirements.
+    /// Checks replacement against complete previous content and the current
+    /// resource authority's retirements, including its floor.
     ///
     /// # Errors
-    /// Refuses scope/revision mismatch, retired tokens and changed-content token reuse.
+    /// Refuses invalid input, scope/revision or authority scope mismatch,
+    /// retired tokens and changed-content token reuse.
     pub fn validate_successor(
         &self,
         previous: &Self,
-        retired: &[RetiredGrant],
+        authority: &ResourceAuthority,
     ) -> Result<(), GrantError> {
         self.canonical()?;
         previous.canonical()?;
+        authority.canonical()?;
         if self.family != previous.family
             || self.issuer != previous.issuer
             || self.recipient != previous.recipient
             || self.revision <= previous.revision
+            || authority.issuer != self.issuer
+            || authority.recipient != self.recipient
         {
             return Err(GrantError::Scope);
         }
         for grant in &self.grants {
-            if retired
-                .iter()
-                .any(|old| old.resource == grant.resource && old.incarnation == grant.incarnation.0)
-            {
+            if authority.is_retired(&grant.resource, &grant.incarnation.0) {
                 return Err(GrantError::RetiredIncarnation);
             }
             if previous.grants.iter().any(|old| {

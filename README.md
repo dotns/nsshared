@@ -168,3 +168,15 @@ Gateway + OrdinaryAutomatic; v1 exposes no inherited provider class. Runtime tok
 `subnet_routes.v2` is advertised only after complete product verification and
 capture support. See [the Subnet contract](docs/spec/account/subnet.md). No tag
 is created; matching NSD/ns adoption and product qualification remain separate.
+
+### Resource authority retirement floor (0.18.0)
+
+`ResourceAuthority` (family 6) adds schema 2 with a signed 16-byte retirement
+floor: a token at or below a nonzero floor is retired unless it is explicitly
+active, so the explicit retired list holds only retirements above the floor.
+Schema 1 decodes with a zero floor and keeps its exact rules and bytes. Successors
+never lower the floor or return to schema 1. `GrantPublication::validate_successor`
+now takes the current `ResourceAuthority` instead of a retired list. Producers
+send schema 2 only to recipients that decode it and mint fresh tokens above every
+published floor. See [the grants contract](docs/spec/account/grants.md#resource-authority).
+No tag is created; NSD producer and nsgw consumer adoption remain separate.

@@ -1,3 +1,14 @@
+## 2026-11-19 [feature]
+
+Add `ResourceAuthority` schema 2 with a signed 16-byte retirement floor. A token
+at or below a nonzero floor is retired unless explicitly active, and explicit
+retirements covered by the floor are refused. Schema 1 decodes with a zero floor
+and keeps its bytes and rules. Successors never lower the floor or return to
+schema 1, retire removed claims explicitly or by the floor, and refuse new claims
+covered by the previous floor. `GrantPublication::validate_successor` takes the
+current authority. Document the producer obligations, add schema 2 and successor
+vectors with unchanged legacy bytes, and prepare 0.18.0 without a tag.
+
 ## 2026-11-18 [feature]
 
 Resolve the Subnet provenance review with the approved classed v2 entry:
