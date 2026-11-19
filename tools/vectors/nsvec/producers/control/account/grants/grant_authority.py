@@ -1,6 +1,7 @@
 """Independent service grant, payer, retirement and Node authority cases."""
 
 import copy
+import hashlib
 import json
 
 from nsvec import cbor
@@ -11,6 +12,7 @@ CRATE = "nsshared-control"
 GROUP = "account/grants/grant-authority"
 TITLE = "Service grants and Node L3 authority"
 SPEC = "docs/spec/account/grants.md"
+MAX_IDENTITIES = 8192
 EXTERNAL = None
 
 
@@ -217,4 +219,86 @@ def vectors():
     raw = cbor.encode(floored([claim, other]))
     emit("floor-nonminimal-schema", "withdrawal", None, "encoding", raw=raw[:1] + b"\x18\x02" + raw[2:])
     emit("floor-trailing", "withdrawal", None, "encoding", raw=raw + b"\0")
+    third = cbor.encode([nsd, realm, bytes([26]) * 16])
+
+    def successor(name, value, previous, outcome):
+        emit(name, "withdrawal", value, previous=previous, successor=outcome)
+
+    # N1: a schema 1 recipient at the 8,192-entry bound migrates to schema 2.
+    # Tokens are ULID-shaped: 48-bit millisecond time, then 80 deterministic bits.
+    def ulid(millis, seed):
+        return millis.to_bytes(6, "big") + hashlib.sha256(seed).digest()[:10]
+
+    start = 1_762_675_200_000
+    history = [ulid(start + i * 10_000, b"n1-%d" % i) for i in range(MAX_IDENTITIES + 1)]
+    owners = [resource if i % 2 == 0 else second for i in range(len(history))]
+    old_live = ulid(start - 1_000, b"n1-old-live")
+    new_live = ulid(start + len(history) * 10_000, b"n1-new-live")
+    newest = ulid(start + (len(history) + 1) * 10_000, b"n1-fresh")
+    live = [[resource, b, old_live, [0, 6]], [second, b, new_live, [1]]]
+
+    def entries(selected):
+        return sorted([owners[i], history[i]] for i in selected)
+
+    full = range(MAX_IDENTITIES)
+    top, middle = history[MAX_IDENTITIES - 1], history[MAX_IDENTITIES // 2 - 1]
+    emit("n1-history", "withdrawal", authority(live, entries(full), 10))
+    emit("n1-history-over-limit", "withdrawal",
+         authority(live, entries(range(MAX_IDENTITIES + 1)), 10), "encoding")
+    successor("n1-collapse", floored(live, revision=11, value=top), "n1-history", "accept")
+    successor("n1-partial", floored(live, entries(range(MAX_IDENTITIES // 2, MAX_IDENTITIES)), 11, middle),
+              "n1-history", "accept")
+    successor("n1-premature", floored(live, revision=11, value=middle), "n1-history", "history")
+    successor("n1-collapse-withdraw", floored(live[1:], revision=11, value=top), "n1-history", "accept")
+    successor("n1-fresh", floored(live + [[third, b, newest, [0, 6]]], revision=12, value=top),
+              "n1-collapse", "accept")
+    successor("n1-revival", floored([live[0], [resource, b, history[0], [0, 17]], live[1]], revision=12, value=top),
+              "n1-collapse", "retired-incarnation")
+    # N2: the floor equals active tokens.
+    above = bytes([31]) * 15 + bytes([32])
+    successor("n2-floor-at-active", floored([claim, other], value=token), "initial-authority", "accept")
+    successor("n2-removed-at-floor", floored([other], revision=3, value=token), "n2-floor-at-active", "accept")
+    successor("n2-new-at-floor", floored([other, [third, b, token, [0, 6]]], revision=4, value=token),
+              "n2-removed-at-floor", "retired-incarnation")
+    successor("n2-new-above-floor", floored([other, [third, b, above, [0, 6]]], revision=4, value=token),
+              "n2-removed-at-floor", "accept")
+    emit("n2-retired-at-floor", "withdrawal", floored([other], [[resource, token]], 3, token), "ordering")
+    # N3: a zero floor covers no token, including the all-zero token.
+    one = bytes(15) + b"\x01"
+    emit("n3-schema-1-zero-token", "withdrawal", authority([claim, other], [[resource, zero]], 2))
+    successor("n3-zero-floor-zero-token", floored([claim, other], [[resource, zero]], value=zero),
+              "initial-authority", "accept")
+    successor("n3-zero-token-collapsed", floored([claim, other], revision=3, value=one),
+              "n3-zero-floor-zero-token", "accept")
+    successor("n3-zero-token-dropped", floored([claim, other], revision=3, value=zero),
+              "n3-zero-floor-zero-token", "history")
+    zero_claim = [third, b, zero, [0, 6]]
+    successor("n3-zero-token-active", floored([claim, other, zero_claim], value=zero),
+              "initial-authority", "accept")
+    successor("n3-zero-token-kept", floored([claim, other, zero_claim], revision=3, value=one),
+              "n3-zero-token-active", "accept")
+    emit("n3-zero-token-covered", "withdrawal", floored([claim, other], [[resource, zero]], value=one), "ordering")
+    # N4: refusal precedence when several rules fail.
+    for name, value, decision in [
+        ("n4-unknown-schema-short", [3, 6, a, a, 2, [other], []], "field"),
+        ("n4-unknown-schema-long", [3, 6, a, a, 2, floor, [other], [], []], "encoding"),
+        ("n4-schema-zero", [0, 6, a, a, 2, [other], []], "field"),
+        ("n4-arity-before-family", [2, 7, a, a, 2, [other], []], "encoding"),
+        ("n4-revision-before-ordering", floored([other], [[resource, token]], 0), "field"),
+        ("n4-ordering-before-retired", floored([regranted, other], [[resource, token], [resource, fresh]]), "ordering"),
+        ("n4-reused-before-retired", floored([regranted, [resource, b, fresh, [0, 17]], other], [[resource, fresh]]),
+         "reused-incarnation"),
+    ]:
+        emit(name, "withdrawal", value, decision)
+    fresh2 = bytes([33]) * 16
+    pair = [regranted, [second, b, fresh2, [1]]]
+    successor("n4-pair", floored(pair), "initial-authority", "accept")
+    successor("n4-scope-before-history", floored([claim, other], value=stale), "floor-authority", "scope")
+    successor("n4-floor-before-retired", floored([claim, other], revision=4, value=stale), "floor-withdrawal", "history")
+    successor("n4-downgrade-before-reused", authority([[resource, b, token, [1]], other], revision=3),
+              "floor-zero", "history")
+    successor("n4-removed-before-retired", floored([other, [third, b, stale, [0, 6]]], revision=5),
+              "floor-regrant", "history")
+    successor("n4-reused-before-removed", floored([[resource, b, fresh, [0, 17]]], revision=3), "n4-pair", "reused-incarnation")
+    successor("n4-removed-before-reused", floored([[second, b, fresh2, [0, 6]]], revision=3), "n4-pair", "history")
     return out

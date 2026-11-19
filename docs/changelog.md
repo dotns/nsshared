@@ -1,3 +1,11 @@
+## 2026-11-19 [test]
+
+Add resource authority floor vectors for migrating a schema 1 recipient at the
+8,192-entry bound to a schema 2 floor, floors equal to active tokens and the
+all-zero token under a zero floor. State the refusal precedence for decoding and
+both successor validators, including unknown schema versus arity. No code or
+legacy vector bytes change.
+
 ## 2026-11-19 [feature]
 
 Add `ResourceAuthority` schema 2 with a signed 16-byte retirement floor. A token
