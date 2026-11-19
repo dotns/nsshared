@@ -130,8 +130,10 @@ sets, not erasure of usage history, durable watermarks or received control messa
 The backslash before the table cell's pipe is Markdown escaping; the wire string
 contains only the pipe. The typed registry fixes these publication identifiers and
 cleared-kind strings; the family specifications define authority, deadlines and
-payload-specific validation. The registry is not an alternate declaration or a
-generic M6 message envelope. Which delivery channel (stream or snapshot) owns each
+payload-specific validation. The registry `version` is not a payload schema: family 6
+`resource-authority` payloads are schema 1 or schema 2 with a retirement floor
+([grants](grants.md#layout)), and its registry entry is unchanged. The registry is
+not an alternate declaration or a generic M6 message envelope. Which delivery channel (stream or snapshot) owns each
 kind is `publication_channel` ([publication](publication.md)).
 
 ## Conformance

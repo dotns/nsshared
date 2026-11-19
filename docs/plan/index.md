@@ -208,3 +208,5 @@ Each plan is a single line linking to its detail file. All detailed information 
 - [x] [**Consumer subnet-routes v2 admission**](20261118-0220-consumer-subnet-routes-v2.md)
 
 - [x] [**Guard consumer Subnet admission provenance**](20261118-0234-subnet-producer-provenance.md)
+
+- [x] [**ResourceAuthority retirement floor**](20261119-0328-resource-authority-floor.md) `2026-11-19`
