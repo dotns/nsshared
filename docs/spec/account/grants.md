@@ -25,8 +25,9 @@ realm and scope, and version ownership are those of that carrier.
 
 ### Common encoding
 
-All payloads are schema 1 and use strict shortest-form, definite-length CBOR
-with no trailing bytes. Each payload is at most 1 MiB and each collection has at
+All payloads are schema 1, except that `ResourceAuthority` (family 6) also has
+schema 2 (see [Layout](#layout)). All use strict shortest-form, definite-length
+CBOR with no trailing bytes. Each payload is at most 1 MiB and each collection has at
 most 8,192 entries.
 
 - Resources are existing M6 `ServiceRef` values embedded as canonical byte
@@ -153,6 +154,9 @@ A successor publication must have the same family, issuer and recipient and a
 strictly greater revision. In a successor:
 
 - A token retired for the grant's resource refuses (`RetiredIncarnation`).
+  Retired means the [retirement predicate](#retirement) of the current
+  `ResourceAuthority`, including its floor. That authority must be canonical
+  and have the publication's issuer and recipient (`Scope`).
 - A token present in the previous publication for the same resource may be kept
   only when every grant field except the deadline is unchanged, including the
   embedded Subnet bytes, and the deadline is equal or later.
@@ -182,17 +186,34 @@ grants no service permission.
 
 ### Layout
 
-`ResourceAuthority` (family 6) is `[1, 6, issuer, recipient, revision, active,
-retired]`:
+`ResourceAuthority` (family 6) has two schemas:
+
+- Schema 1 is `[1, 6, issuer, recipient, revision, active, retired]`. It
+  decodes with a zero floor.
+- Schema 2 is `[2, 6, issuer, recipient, revision, floor, active, retired]`,
+  where `floor` is a 16-byte string.
+
+In both schemas:
 
 - Active claims are the four-field tuples `[resource_bytes, client,
   incarnation, discriminator]`, strictly ordered by resource, client and
   discriminator. Any other claim arity refuses, with no fallback.
 - Retired entries are `[resource_bytes, incarnation]`, strictly ordered by both
-  fields.
+  fields. A retired entry covered by the floor is redundant and refuses
+  (`Ordering`).
 
-Any active token that is retired for its full resource is refused, across all
-clients. Tokens cannot be shared across independent keys within a resource.
+Tokens and the floor compare bytewise, as unsigned 16-byte strings. The floor
+covers a token when the floor is nonzero and the token is at or below it; a zero
+floor covers no token. An array arity other than the schema's refuses as an
+encoding error; another schema refuses (`Field`).
+
+Any active token that is explicitly retired for its full resource is refused,
+across all clients. An active claim covered by the floor is valid and keeps its
+token. Tokens cannot be shared across independent keys within a resource.
+
+An encoder writes schema 2 when the floor is nonzero or schema 2 is requested,
+otherwise schema 1 (`ResourceAuthority::schema_version`). A producer sends
+schema 2 only to a recipient known to decode it.
 
 ### Admission join
 
@@ -204,20 +225,46 @@ floor, and deny at actual expiry.
 
 ### Retirement
 
-Retirement is keyed by resource and incarnation, with retained history.
-Successor validation requires:
+Retirement is keyed by resource and incarnation. `(R, T)` is retired in a
+snapshot when `(R, T)` is in its `retired` list, or when the floor covers `T`
+and the snapshot has no active claim on `(R, T)`
+(`ResourceAuthority::is_retired`). In schema 1 only the explicit list retires.
+
+Successor validation (`ResourceAuthority::validate_successor`) requires:
 
 - matching issuer and recipient;
 - a strictly increasing revision;
-- preserved retirement history;
-- retirement of every removed or replaced claim.
+- a floor equal to or above the previous floor, and no return from schema 2 to
+  schema 1, even with a zero floor (`History`); schema 1 may be followed by
+  schema 2;
+- every previous explicit retirement retired in the successor, explicitly or
+  by its floor (`History`);
+- every removed or replaced claim retired in the successor, explicitly or by
+  its floor (`History`);
+- no new active claim whose token the previous floor covers
+  (`RetiredIncarnation`); kept claims are exempt.
+
+By induction over the chain, no token retired at any earlier point becomes
+active again. Retirements at or below a floor need no explicit entries, so the
+explicit list holds only tokens retired above the current floor.
 
 This is validation of caller-owned snapshots, not a runtime state machine. The
-caller retains history durably.
+caller retains the last accepted snapshot durably. Floors only rise, so a chain
+cannot continue after a producer or consumer returns to schema 1; continuing
+requires a new chain, for example after an explicit withdrawal.
+
+### Producer obligations
+
+- Tokens are totally ordered bytewise as 16-byte strings.
+- A fresh token is above every floor already published to the recipient. A
+  producer must not activate a token at or below that floor that was not active
+  in the previous snapshot; it issues a fresh token instead.
+- The floor never decreases for a recipient, including across a clock step.
 
 ### Withdrawal and regrant
 
-Removing a claim retires its token. Unchanged claims and independently
+Removing a claim retires its token, through an explicit entry or the floor.
+Unchanged claims, including claims below the floor, and independently
 authorized resources survive a selective removal unchanged. An
 identical-content regrant after removal needs a fresh token; retired lifetimes
 cannot renew.
@@ -238,7 +285,7 @@ items at `nsshared_control::account::grants`:
 | --- | --- |
 | `grant.rs` | `ServiceGrant`, `GrantDetails`, `GrantDiscriminator`, `GrantPublication` (including `validate_successor`), `GrantError` |
 | `payer.rs` | `Payer`, `PayerBinding`, `PayerBindings` (including `validate_grants`) |
-| `authority.rs` | `GrantClaim`, `RetiredGrant`, `ResourceAuthority` (including `validate_grants` and `validate_successor`) |
+| `authority.rs` | `GrantClaim`, `RetiredGrant`, `ResourceAuthority` (including `is_retired`, `validate_grants` and `validate_successor`) |
 
 The grant lifetime token type is `nsshared_control::account::node::GrantIncarnation`.
 
@@ -248,4 +295,8 @@ independent vectors `crates/nsshared-control/tests/vectors/account/grants/grant-
 exercises accepted and typed refused contracts, selective withdrawal and fresh
 regrant. Its `protocol_grant_renewal` sequence covers dual protocols,
 deadline-only renewal, content refusal, selective withdrawal, fresh regrant and
-Exit renewal.
+Exit renewal. The `floor-*` vectors cover schema 2: each vector with a
+`previous` field names its predecessor and gives the expected `successor`
+outcome; the others are decode decisions. The `floor_*` tests cover the
+retirement predicate, schema selection, successor refusals and grant renewal
+against a floor.

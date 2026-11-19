@@ -177,4 +177,44 @@ def vectors():
         changed = copy.deepcopy(binding)
         changed[4] = discriminator
         emit("invalid-discriminator-" + str(discriminator), "payer", [1, 5, a, a, 1, [changed]], "field")
+    # Schema 2 retirement floor. `previous` names the predecessor snapshot and
+    # `successor` the expected ResourceAuthority::validate_successor outcome.
+    floor = bytes([31]) * 15 + bytes([32])
+    stale, zero = bytes([30]) * 16, bytes(16)
+    regranted = [resource, b, fresh, [0, 6]]
+
+    def floored(active, retired=(), revision=2, value=floor):
+        return [2, 6, a, a, revision, value, active, list(retired)]
+
+    for name, value, previous, successor in [
+        ("floor-authority", floored([claim, other]), "initial-authority", "accept"),
+        ("floor-withdrawal", floored([other], revision=3), "floor-authority", "accept"),
+        ("floor-from-schema-1", floored([other]), "initial-authority", "accept"),
+        ("floor-regrant", floored([regranted, other], revision=4), "floor-withdrawal", "accept"),
+        ("floor-explicit-retired", floored([other], [[resource, fresh]], 5), "floor-regrant", "accept"),
+        ("floor-advance", floored([other], revision=6, value=fresh), "floor-explicit-retired", "accept"),
+        ("floor-dropped-history", floored([other], revision=6), "floor-explicit-retired", "history"),
+        ("floor-regression", floored([claim, other], revision=3, value=stale), "floor-authority", "history"),
+        ("floor-revival", floored([claim, other], revision=4), "floor-withdrawal", "retired-incarnation"),
+        ("floor-stale-token", floored([[resource, b, stale, [0, 6]], other], revision=4),
+         "floor-withdrawal", "retired-incarnation"),
+        ("floor-zero", floored([claim, other], value=zero), "initial-authority", "accept"),
+        ("floor-schema-downgrade", authority([claim, other], revision=3), "floor-zero", "history"),
+    ]:
+        emit(name, "withdrawal", value, previous=previous, successor=successor)
+    for name, value, decision in [
+        ("floor-retired-at-floor", floored([other], [[resource, floor]]), "ordering"),
+        ("floor-retired-below-floor", floored([other], [[resource, token]]), "ordering"),
+        ("floor-unsorted-retired", floored([], [[second, fresh], [resource, fresh]]), "ordering"),
+        ("floor-active-retired", floored([regranted, other], [[resource, fresh]]), "retired-incarnation"),
+        ("floor-short", floored([other], value=floor[:-1]), "encoding"),
+        ("floor-text", floored([other], value=floor.hex()), "encoding"),
+        ("floor-missing", [2, 6, a, a, 2, [other], []], "encoding"),
+        ("floor-in-schema-1", [1, 6, a, a, 2, floor, [other], []], "encoding"),
+        ("floor-unknown-schema", [3, 6, a, a, 2, floor, [other], []], "field"),
+    ]:
+        emit(name, "withdrawal", value, decision)
+    raw = cbor.encode(floored([claim, other]))
+    emit("floor-nonminimal-schema", "withdrawal", None, "encoding", raw=raw[:1] + b"\x18\x02" + raw[2:])
+    emit("floor-trailing", "withdrawal", None, "encoding", raw=raw + b"\0")
     return out
