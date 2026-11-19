@@ -3,9 +3,9 @@
 use nsshared_control::{
     account::grants::GrantDetails, account::grants::GrantDiscriminator,
     account::grants::GrantError, account::grants::GrantPublication, account::grants::PayerBindings,
-    account::grants::ResourceAuthority, account::node::L3AuthorityError, account::node::L3Protocol,
-    account::node::NodeL3Authority, account::subnet::SubnetPrefix,
-    account::subnet::SubnetSelection,
+    account::grants::ResourceAuthority, account::grants::RetiredGrant,
+    account::node::L3AuthorityError, account::node::L3Protocol, account::node::NodeL3Authority,
+    account::subnet::SubnetPrefix, account::subnet::SubnetSelection,
 };
 use nsshared_testkit::hex::encode as hex;
 use nsshared_testkit::hex::unhex;
@@ -22,6 +22,15 @@ fn sample(name: &str) -> Vec<u8> {
     unhex(vectors().iter().find(|v| v["name"] == name).unwrap()["bytes"])
 }
 
+fn authority(name: &str) -> ResourceAuthority {
+    ResourceAuthority::decode(&sample(name)).unwrap()
+}
+
+/// Authority without explicit retirements or a floor.
+fn unretired() -> ResourceAuthority {
+    authority("initial-authority")
+}
+
 fn refusal(error: GrantError) -> &'static str {
     match error {
         GrantError::MissingPayer => "missing-payer",
@@ -36,6 +45,8 @@ fn refusal(error: GrantError) -> &'static str {
         GrantError::Ordering => "ordering",
         GrantError::RetiredIncarnation => "retired-incarnation",
         GrantError::Binding => "binding",
+        GrantError::History => "history",
+        GrantError::ReusedIncarnation => "reused-incarnation",
         other => panic!("unexpected refusal: {other:?}"),
     }
 }
@@ -262,27 +273,23 @@ fn grant_denial_vectors() {
         let mut empty = before.clone();
         empty.revision = 2;
         empty.grants.clear();
-        renewed
-            .validate_successor(&empty, &withdrawn.retired)
-            .unwrap();
+        renewed.validate_successor(&empty, &withdrawn).unwrap();
         let mut after = before.clone();
         after.revision += 1;
-        after.validate_successor(&before, &[]).unwrap();
+        after.validate_successor(&before, &unretired()).unwrap();
         assert!(matches!(
-            after.validate_successor(&before, &withdrawn.retired),
+            after.validate_successor(&before, &withdrawn),
             Err(GrantError::RetiredIncarnation)
         ));
         let mut realm = after.grants[0].payers[0].realm.to_bytes();
         realm[0] ^= 1;
         after.grants[0].payers[0].realm = realm.into();
         assert!(matches!(
-            after.validate_successor(&before, &[]),
+            after.validate_successor(&before, &unretired()),
             Err(GrantError::ReusedIncarnation)
         ));
         after.grants[0].incarnation.0[0] ^= 1;
-        after
-            .validate_successor(&before, &withdrawn.retired)
-            .unwrap();
+        after.validate_successor(&before, &withdrawn).unwrap();
         after.grants[0].payers.clear();
         assert!(matches!(after.canonical(), Err(GrantError::MissingPayer)));
     }
@@ -443,7 +450,7 @@ fn protocol_grant_renewal() {
     let initial = GrantPublication::decode(&sample("protocol-initial")).unwrap();
     let renewed = GrantPublication::decode(&sample("protocol-renewed")).unwrap();
     assert_eq!(initial.grants.len(), 2);
-    renewed.validate_successor(&initial, &[]).unwrap();
+    renewed.validate_successor(&initial, &unretired()).unwrap();
     for (before, after) in initial.grants.iter().zip(&renewed.grants) {
         assert_eq!(before.incarnation, after.incarnation);
         assert_eq!(before.payers, after.payers);
@@ -453,7 +460,7 @@ fn protocol_grant_renewal() {
     for name in ["earlier-deadline", "changed-payer", "changed-details"] {
         let changed = GrantPublication::decode(&sample(&format!("protocol-{name}"))).unwrap();
         assert!(matches!(
-            changed.validate_successor(&initial, &[]),
+            changed.validate_successor(&initial, &unretired()),
             Err(GrantError::ReusedIncarnation)
         ));
     }
@@ -492,11 +499,11 @@ fn protocol_grant_renewal() {
     withdrawn_authority.validate_successor(&authority).unwrap();
     withdrawn_authority.validate_grants(&withdrawn).unwrap();
     withdrawn
-        .validate_successor(&renewed, &withdrawn_authority.retired)
+        .validate_successor(&renewed, &withdrawn_authority)
         .unwrap();
     let retired = GrantPublication::decode(&sample("protocol-retired-regrant")).unwrap();
     assert!(matches!(
-        retired.validate_successor(&withdrawn, &withdrawn_authority.retired),
+        retired.validate_successor(&withdrawn, &withdrawn_authority),
         Err(GrantError::RetiredIncarnation)
     ));
     let regrant = GrantPublication::decode(&sample("protocol-regrant")).unwrap();
@@ -513,12 +520,14 @@ fn protocol_grant_renewal() {
         Err(GrantError::Scope)
     ));
     regrant
-        .validate_successor(&withdrawn, &withdrawn_authority.retired)
+        .validate_successor(&withdrawn, &withdrawn_authority)
         .unwrap();
     assert_eq!(regrant.grants[1], renewed.grants[1]);
     let exit = GrantPublication::decode(&sample("exit")).unwrap();
     let exit_renewed = GrantPublication::decode(&sample("protocol-exit-renewed")).unwrap();
-    exit_renewed.validate_successor(&exit, &[]).unwrap();
+    exit_renewed
+        .validate_successor(&exit, &unretired())
+        .unwrap();
     assert_eq!(exit.grants[0].details, exit_renewed.grants[0].details);
 }
 
@@ -582,14 +591,14 @@ fn protocol_identity_and_token_ownership_refusals() {
     moved.grants.remove(0);
     moved.grants[0].incarnation = initial.grants[0].incarnation;
     assert!(matches!(
-        moved.validate_successor(&initial, &[]),
+        moved.validate_successor(&initial, &unretired()),
         Err(GrantError::ReusedIncarnation)
     ));
     let mut exact = initial.clone();
     exact.revision += 1;
-    exact.validate_successor(&initial, &[]).unwrap();
+    exact.validate_successor(&initial, &unretired()).unwrap();
     assert!(matches!(
-        initial.validate_successor(&initial, &[]),
+        initial.validate_successor(&initial, &unretired()),
         Err(GrantError::Scope)
     ));
     let exit = GrantPublication::decode(&sample("exit")).unwrap();
@@ -598,7 +607,7 @@ fn protocol_identity_and_token_ownership_refusals() {
         subnet.revision += 1;
     }
     assert!(matches!(
-        changed.validate_successor(&exit, &[]),
+        changed.validate_successor(&exit, &unretired()),
         Err(GrantError::ReusedIncarnation)
     ));
 }
@@ -610,21 +619,21 @@ fn exit_deadline_and_payer_renewal_boundaries() {
     let mut earlier = renewed.clone();
     earlier.grants[0].expires_at_unix_ms = before.grants[0].expires_at_unix_ms - 1;
     assert!(matches!(
-        earlier.validate_successor(&before, &[]),
+        earlier.validate_successor(&before, &unretired()),
         Err(GrantError::ReusedIncarnation)
     ));
     let mut changed = renewed.clone();
     changed.grants[0].payers[0].subject[0] ^= 1;
     assert!(matches!(
-        changed.validate_successor(&before, &[]),
+        changed.validate_successor(&before, &unretired()),
         Err(GrantError::ReusedIncarnation)
     ));
     let mut unchanged = before.clone();
     unchanged.revision += 1;
-    unchanged.validate_successor(&before, &[]).unwrap();
+    unchanged.validate_successor(&before, &unretired()).unwrap();
     let retired = ResourceAuthority::decode(&sample("selective-withdrawal")).unwrap();
     assert!(matches!(
-        renewed.validate_successor(&before, &retired.retired),
+        renewed.validate_successor(&before, &retired),
         Err(GrantError::RetiredIncarnation)
     ));
 }
@@ -841,4 +850,179 @@ fn ordinary_node_echo_does_not_expand_service_or_realm_protocols() {
             assert!(matches!(result, Err(AccountError::Field)));
         }
     }
+}
+
+#[test]
+fn floor_successor_vectors() {
+    let mut count = 0;
+    for vector in vectors().iter().filter(|v| v.contains_key("previous")) {
+        let next = authority(vector["name"]);
+        let previous = authority(vector["previous"]);
+        let result = next.validate_successor(&previous);
+        let outcome = result.map_or_else(refusal, |()| "accept");
+        assert_eq!(outcome, vector["successor"], "{}", vector["name"]);
+        count += 1;
+    }
+    assert_eq!(count, 12);
+}
+
+#[test]
+fn floor_schema_and_layout() {
+    let legacy = unretired();
+    assert_eq!(legacy.schema_version, 1);
+    assert_eq!(legacy.floor, [0; 16]);
+    let floored = authority("floor-authority");
+    assert_eq!(floored.schema_version, 2);
+    assert_eq!(floored.floor[..15], [31; 15]);
+    assert_eq!(floored.floor[15], 32);
+    assert_eq!(floored.active, legacy.active);
+    let zero = authority("floor-zero");
+    assert_eq!(zero.schema_version, 2);
+    assert_eq!(zero.floor, [0; 16]);
+    assert_eq!(zero.canonical().unwrap(), sample("floor-zero"));
+
+    let mut implied = legacy.clone();
+    implied.revision = 2;
+    implied.floor = floored.floor;
+    assert_eq!(implied.canonical().unwrap(), sample("floor-authority"));
+    let mut requested = legacy.clone();
+    requested.revision = 2;
+    requested.schema_version = 2;
+    assert_eq!(requested.canonical().unwrap(), sample("floor-zero"));
+    for schema in [0, 3] {
+        let mut unknown = legacy.clone();
+        unknown.schema_version = schema;
+        assert!(matches!(unknown.canonical(), Err(GrantError::Field)));
+    }
+
+    let mut covered = authority("floor-withdrawal");
+    covered.retired.push(RetiredGrant {
+        resource: legacy.active[0].resource,
+        incarnation: covered.floor,
+    });
+    assert!(matches!(covered.canonical(), Err(GrantError::Ordering)));
+    let mut zero_token = legacy.clone();
+    zero_token.retired.push(RetiredGrant {
+        resource: legacy.active[0].resource,
+        incarnation: [0; 16],
+    });
+    zero_token.canonical().unwrap();
+}
+
+#[test]
+fn floor_retirement_predicate() {
+    let legacy = unretired();
+    let kept = authority("floor-authority");
+    let withdrawn = authority("floor-withdrawal");
+    let explicit = authority("floor-explicit-retired");
+    let claim = &legacy.active[0];
+    let other = &legacy.active[1];
+    // A kept active claim below the floor is not retired.
+    assert!(!kept.is_retired(&claim.resource, &claim.incarnation));
+    // A removed claim below the floor is retired by the floor.
+    assert!(withdrawn.is_retired(&claim.resource, &claim.incarnation));
+    assert!(!withdrawn.is_retired(&other.resource, &other.incarnation));
+    // Never-active tokens at or below the floor are retired; above it they are not.
+    assert!(withdrawn.is_retired(&claim.resource, &withdrawn.floor));
+    assert!(withdrawn.is_retired(&claim.resource, &[0; 16]));
+    let fresh = [32; 16];
+    assert!(!withdrawn.is_retired(&claim.resource, &fresh));
+    assert!(explicit.is_retired(&claim.resource, &fresh));
+    assert!(!explicit.is_retired(&other.resource, &fresh));
+    // A zero floor covers no token.
+    assert!(!legacy.is_retired(&claim.resource, &[0; 16]));
+    let selective = authority("selective-withdrawal");
+    assert!(selective.is_retired(&claim.resource, &claim.incarnation));
+    assert!(!selective.is_retired(&other.resource, &other.incarnation));
+}
+
+#[test]
+fn floor_successor_constructed_refusals() {
+    let legacy = unretired();
+    let kept = authority("floor-authority");
+    let withdrawn = authority("floor-withdrawal");
+    // Floor regression is refused even with an otherwise valid successor.
+    let mut lower = withdrawn.clone();
+    lower.revision += 1;
+    lower.floor[15] -= 1;
+    assert!(matches!(
+        lower.validate_successor(&withdrawn),
+        Err(GrantError::History)
+    ));
+    // An equal floor and unchanged claims are accepted.
+    let mut same = withdrawn.clone();
+    same.revision += 1;
+    same.validate_successor(&withdrawn).unwrap();
+    // Schema 2 cannot return to schema 1, even with a zero floor.
+    let mut downgrade = kept.clone();
+    downgrade.revision += 1;
+    downgrade.floor = [0; 16];
+    downgrade.schema_version = 1;
+    let zero = authority("floor-zero");
+    assert!(matches!(
+        downgrade.validate_successor(&zero),
+        Err(GrantError::History)
+    ));
+    // A changed claim under a kept token still refuses.
+    let mut moved = kept.clone();
+    moved.revision += 1;
+    moved.active.truncate(1);
+    moved.active[0].discriminator = GrantDiscriminator::Exit;
+    assert!(matches!(
+        moved.validate_successor(&kept),
+        Err(GrantError::ReusedIncarnation)
+    ));
+    // A schema 1 removal without retirement still refuses under schema 2 with a zero floor.
+    let mut dropped = zero.clone();
+    dropped.revision += 1;
+    dropped.active.remove(0);
+    assert!(matches!(
+        dropped.validate_successor(&legacy),
+        Err(GrantError::History)
+    ));
+}
+
+#[test]
+fn floor_grant_renewal() {
+    let before = GrantPublication::decode(&sample("egress")).unwrap();
+    let mut after = before.clone();
+    after.revision += 1;
+    // Active below the floor: renewal is accepted.
+    let kept = authority("floor-authority");
+    kept.validate_grants(&before).unwrap();
+    after.validate_successor(&before, &kept).unwrap();
+    // Removed and covered by the floor: renewal and regrant are refused.
+    let withdrawn = authority("floor-withdrawal");
+    assert!(matches!(
+        after.validate_successor(&before, &withdrawn),
+        Err(GrantError::RetiredIncarnation)
+    ));
+    let empty = GrantPublication::decode(&sample("egress-empty")).unwrap();
+    let mut regrant = before.clone();
+    regrant.revision = 3;
+    assert!(matches!(
+        regrant.validate_successor(&empty, &withdrawn),
+        Err(GrantError::RetiredIncarnation)
+    ));
+    // A fresh token above the floor is accepted.
+    let fresh = GrantPublication::decode(&sample("egress-fresh-regrant")).unwrap();
+    fresh.validate_successor(&empty, &withdrawn).unwrap();
+    authority("floor-regrant").validate_grants(&fresh).unwrap();
+    // The supplied authority must match the publication's issuer and recipient.
+    let mut foreign = kept.clone();
+    foreign.recipient = before.grants[0].client;
+    assert!(matches!(
+        after.validate_successor(&before, &foreign),
+        Err(GrantError::Scope)
+    ));
+    // The supplied authority must itself be canonical.
+    let mut invalid = withdrawn.clone();
+    invalid.retired.push(RetiredGrant {
+        resource: before.grants[0].resource,
+        incarnation: [0; 16],
+    });
+    assert!(matches!(
+        after.validate_successor(&before, &invalid),
+        Err(GrantError::Ordering)
+    ));
 }
