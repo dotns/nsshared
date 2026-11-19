@@ -255,3 +255,5 @@ Each task is a single line linking to its detail file. All detailed information 
 - [x] [**Guard consumer Subnet admission provenance**](20261118-0234-subnet-producer-provenance.md) `P1`
 
 - [x] [**ResourceAuthority retirement floor**](20261119-0328-resource-authority-floor.md) `P1`
+
+- [x] [**Resource authority floor follow-up vectors**](20261119-0357-resource-authority-floor-vectors.md) `P1`

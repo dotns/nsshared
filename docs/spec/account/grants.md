@@ -202,10 +202,17 @@ In both schemas:
   fields. A retired entry covered by the floor is redundant and refuses
   (`Ordering`).
 
-Tokens and the floor compare bytewise, as unsigned 16-byte strings. The floor
-covers a token when the floor is nonzero and the token is at or below it; a zero
-floor covers no token. An array arity other than the schema's refuses as an
-encoding error; another schema refuses (`Field`).
+Tokens and the floor compare bytewise, as unsigned 16-byte strings. A nonzero
+floor covers every token at or below it, including a token equal to the floor.
+A zero floor covers no token, not even the all-zero token: in schema 1 and in
+schema 2 with a zero floor, the all-zero token may be active or explicitly
+retired like any other token, and any nonzero floor covers it.
+
+The decoder reads the outer array head (at most 8 elements), then the schema,
+then checks the arity. An unknown schema refuses (`Field`) whatever the arity,
+unless the array has more than 8 elements, which refuses first as an encoding
+error. A known schema with the other schema's arity, or any other arity, refuses
+as an encoding error before the family is checked.
 
 Any active token that is explicitly retired for its full resource is refused,
 across all clients. An active claim covered by the floor is valid and keeps its
@@ -248,10 +255,56 @@ By induction over the chain, no token retired at any earlier point becomes
 active again. Retirements at or below a floor need no explicit entries, so the
 explicit list holds only tokens retired above the current floor.
 
+A floor equal to an active token keeps that claim; removing the claim later
+retires the token through the floor, and a new claim on another resource with
+a token equal to the previous floor is refused (`RetiredIncarnation`).
+
+The first schema 2 successor of a schema 1 chain may collapse the explicit
+history: every previous explicit entry at or below its floor is dropped, and
+only entries above it are kept. A floor at or above the newest retired token
+replaces up to 8,192 entries with none. A floor below some entries refuses
+(`History`) unless those entries stay explicit.
+
 This is validation of caller-owned snapshots, not a runtime state machine. The
 caller retains the last accepted snapshot durably. Floors only rise, so a chain
 cannot continue after a producer or consumer returns to schema 1; continuing
 requires a new chain, for example after an explicit withdrawal.
+
+### Refusal precedence
+
+When several rules fail, the first failing check in this order decides the
+error. Decoding a snapshot:
+
+1. strict CBOR, outer array head, schema, arity and family, then field by field
+   in wire order (encoding errors, `Field`);
+2. trailing bytes (encoding error);
+3. a zero revision (`Field`);
+4. more than 8,192 active or retired entries (`Bounds`; on decode the
+   collection head already refuses as an encoding error);
+5. active claim order, retired entry order, then a retired entry covered by the
+   floor (`Ordering`);
+6. a token shared by two active claims of one resource (`ReusedIncarnation`);
+7. an active claim that is explicitly retired (`RetiredIncarnation`), in active
+   order;
+8. the encoded size (`Bounds`).
+
+`ResourceAuthority::validate_successor`:
+
+1. an invalid `schema_version` (`Field`), then the successor's and the
+   previous snapshot's canonical rules as above;
+2. issuer, recipient and revision (`Scope`);
+3. a return to schema 1, a lower floor, then a previous explicit retirement
+   that is not retired in the successor (`History`);
+4. for each previous active claim in active order: its token kept by a
+   different claim (`ReusedIncarnation`), then its removal without retirement
+   (`History`);
+5. a new active claim covered by the previous floor (`RetiredIncarnation`).
+
+`GrantPublication::validate_successor`: the successor's, the previous
+publication's and the authority's canonical rules; then family, issuer,
+recipient, revision and the authority's issuer and recipient (`Scope`); then,
+for each grant in order, a retired token (`RetiredIncarnation`) before a changed
+grant under a kept token (`ReusedIncarnation`).
 
 ### Producer obligations
 
@@ -297,6 +350,9 @@ regrant. Its `protocol_grant_renewal` sequence covers dual protocols,
 deadline-only renewal, content refusal, selective withdrawal, fresh regrant and
 Exit renewal. The `floor-*` vectors cover schema 2: each vector with a
 `previous` field names its predecessor and gives the expected `successor`
-outcome; the others are decode decisions. The `floor_*` tests cover the
-retirement predicate, schema selection, successor refusals and grant renewal
-against a floor.
+outcome; the others are decode decisions. The `n1-*` vectors migrate a schema 1
+recipient at the 8,192-entry bound to a schema 2 floor, `n2-*` place the floor
+on active tokens, `n3-*` cover the all-zero token, and `n4-*` fix the refusal
+precedence. The `floor_*` tests cover the retirement predicate, schema
+selection, successor refusals, history collapse and grant renewal against a
+floor.
