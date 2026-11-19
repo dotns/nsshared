@@ -863,7 +863,7 @@ fn floor_successor_vectors() {
         assert_eq!(outcome, vector["successor"], "{}", vector["name"]);
         count += 1;
     }
-    assert_eq!(count, 12);
+    assert_eq!(count, 34);
 }
 
 #[test]
@@ -1023,6 +1023,72 @@ fn floor_grant_renewal() {
     });
     assert!(matches!(
         after.validate_successor(&before, &invalid),
+        Err(GrantError::Ordering)
+    ));
+}
+
+#[test]
+fn floor_collapses_schema_1_history_at_the_bound() {
+    use nsshared_control::account::MAX_IDENTITIES;
+    let history = authority("n1-history");
+    assert_eq!(history.schema_version, 1);
+    assert_eq!(history.retired.len(), MAX_IDENTITIES);
+    let collapse = authority("n1-collapse");
+    assert!(collapse.retired.is_empty());
+    assert_eq!(collapse.active, history.active);
+    assert!(sample("n1-collapse").len() * 100 < sample("n1-history").len());
+    for old in &history.retired {
+        assert!(collapse.is_retired(&old.resource, &old.incarnation));
+    }
+    // The old live claim is below the floor and stays valid.
+    let live = &history.active[0];
+    assert!(live.incarnation <= collapse.floor);
+    assert!(!collapse.is_retired(&live.resource, &live.incarnation));
+    let partial = authority("n1-partial");
+    assert_eq!(partial.retired.len(), MAX_IDENTITIES / 2);
+    assert!(
+        partial
+            .retired
+            .iter()
+            .all(|r| r.incarnation > partial.floor)
+    );
+    assert!(matches!(
+        ResourceAuthority::decode(&sample("n1-history-over-limit")),
+        Err(GrantError::Encoding(_))
+    ));
+}
+
+#[test]
+fn floor_grant_renewal_precedence() {
+    let before = GrantPublication::decode(&sample("egress")).unwrap();
+    let withdrawn = authority("floor-withdrawal");
+    // A retired token refuses before a changed grant under the same token.
+    let mut changed = before.clone();
+    changed.revision += 1;
+    changed.grants[0].expires_at_unix_ms -= 1;
+    assert!(matches!(
+        changed.validate_successor(&before, &unretired()),
+        Err(GrantError::ReusedIncarnation)
+    ));
+    assert!(matches!(
+        changed.validate_successor(&before, &withdrawn),
+        Err(GrantError::RetiredIncarnation)
+    ));
+    // Scope refuses before any retirement.
+    let mut stale = changed.clone();
+    stale.revision = before.revision;
+    assert!(matches!(
+        stale.validate_successor(&before, &withdrawn),
+        Err(GrantError::Scope)
+    ));
+    // A non-canonical authority refuses before scope.
+    let mut invalid = withdrawn.clone();
+    invalid.retired.push(RetiredGrant {
+        resource: before.grants[0].resource,
+        incarnation: [0; 16],
+    });
+    assert!(matches!(
+        stale.validate_successor(&before, &invalid),
         Err(GrantError::Ordering)
     ));
 }
