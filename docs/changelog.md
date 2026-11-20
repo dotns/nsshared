@@ -269,6 +269,10 @@ answer prerequisite for release; open evidence and operational obligations remai
 recorded separately. Update QA, migration tooling, current contract documentation
 and the release task and plan records for the unconditional API.
 
+## 2026-11-06 23:29 [progress]
+
+Complete the independent public ingress host contract task after PR #24 merged and the NSGW and NSD consumers reached production. NSD retained `35.187.156.210` on the gateway record while WireGuard remained unadvertised.
+
 ## 2026-11-05 [fix]
 
 Accept authority-unavailable and scope-mismatch only in service Error bodies.
