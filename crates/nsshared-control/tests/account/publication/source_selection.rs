@@ -854,6 +854,7 @@ fn source_publication_absence_and_measured_bound() {
 #[test]
 fn clear_except_command_wire() {
     use nsshared_codec::cbor::CborWriter;
+    use nsshared_control::account::control::RouteError;
 
     let fixtures = vectors();
     let source = binding(&fixtures, "source-a");
@@ -876,6 +877,12 @@ fn clear_except_command_wire() {
             decoded,
             RouteCommand::clear_except(source.clone(), [90; 16], keep).unwrap()
         );
+        let mut unknown_action = wire.clone();
+        *unknown_action.last_mut().unwrap() = 3;
+        assert!(matches!(
+            RouteCommand::decode(&unknown_action),
+            Err(RouteError::Authority)
+        ));
         let mut extra_field = wire;
         let action_header = extra_field.len() - 2;
         extra_field[action_header] = 0x82;

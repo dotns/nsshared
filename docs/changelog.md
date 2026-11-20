@@ -5,6 +5,8 @@ of one exact current source while optionally keeping one selection ID.
 Record an immutable sweep receipt without allocating a selection generation.
 Preserve Select and exact Clear wire encodings. Prepare 0.19.0 for the new
 Rust enum variants and document atomic NSD custody retirement and ns recovery.
+NSD and ns adopt the operation together. Unknown action tags are refused by
+the existing route decoder.
 
 ## 2026-11-19 [test]
 

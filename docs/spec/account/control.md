@@ -1032,10 +1032,9 @@ action]` (`RouteAction`).
 - ClearExcept action is `[2]`. The selection-ID slot carries the ID to
   keep, or 16 zero bytes to keep none. This is the only action that accepts
   a zero selection-ID slot. The binding recipient must equal its source Node.
-  The versioned operation gives older servers an unknown-operation refusal
-  while preserving the Select and Clear encodings.
 - Select requires a full provider I and stable ServiceRef. All actions require
-  a nonzero request ID. Gateway-ID fields and appended fields are refused.
+  a nonzero request ID. Unknown action tags, gateway-ID fields and appended
+  fields are refused.
 
 The signed carrier request nonce is a fresh nonzero transmission-attempt
 identity, independent of the immutable payload `request_id`. The signer equals
