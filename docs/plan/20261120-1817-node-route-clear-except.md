@@ -43,3 +43,9 @@ mechanism. A single source transaction handles unknown selection IDs.
 The new command wire test failed against the original decoder and passed
 after implementation. Full `just qa` passed with 701 workspace tests, 83
 script tests, three doctests, and the vector and API checks.
+
+## Review decision
+
+NSD and ns adopt clear-except together and require the operation. The shared
+route decoder retains its existing unknown-action refusal, covered by a wire
+test.
