@@ -9,11 +9,8 @@ selections.
 ## Shared contract
 
 Use `NODE_ROUTE_CLEAR_EXCEPT` (`node.route.clear-except.v1`) on the confidential
-control endpoint. This operation has its own dispatch name. An older NSD
-returns the existing unknown-operation refusal (HTTP 404) before entering the
-route transaction. Existing Select and exact Clear requests and receipts keep
-their wire bytes and behavior. The 0.19.0 crate line adds public enum variants.
-Recompiled consumers must handle the new variants in exhaustive matches.
+control endpoint. NSD and ns adopt this operation together and require support
+for it. The command decoder refuses unknown action tags.
 
 Construct the command with `RouteCommand::clear_except(binding, request_id,
 keep)`. The canonical CBOR command is
@@ -76,13 +73,10 @@ source lock. A Select committed before a sweep is included in its snapshot
 unless its ID is kept. A Select committed afterward follows normal admission
 and allocates its own generation.
 
-Expose a distinct resource-conflict refusal for a Select rejected by the
-same-resource/different-ID guard when this operation is supported. The current
-mounted API collapses that error into a generic 403, and its two pending
-application refusals already use HTTP 409. Keep HTTP 403 for resource
-collisions so older clients keep their refusal behavior. Use the exact body
-`Node route selection resource conflict` for the same-resource guard only.
-Request-ID content conflicts keep the existing generic refusal.
+Use HTTP 403 with the exact body `Node route selection resource conflict`
+for a Select rejected by the same-resource/different-ID guard. This identifies
+the collision separately from the HTTP 409 pending-application refusals and the
+generic request-ID content-conflict refusal.
 
 ## ns recovery
 
@@ -97,7 +91,7 @@ same source, since only one ID can survive. Reconcile desired routes through
 normal Select/admission if needed.
 
 Classify the exact resource-collision refusal on the authenticated NSD
-transport before the legacy permanent-refusal handler changes local state.
+transport before the permanent-refusal handler changes local state.
 After a Select gets that definitive refusal once, pause the pending Select
 and issue one sweep before retrying it. Preserve the previously
 recorded active ID for this source if still desired. Give the sweep its own
@@ -116,10 +110,8 @@ request ID. Keep its receipt separate from the committed Select or exact Clear
 that drives local routing. Scope recovery state to the exact source and
 recheck current authority before sending and accepting each response.
 
-For a definitively unsupported operation on an older NSD, retain legacy route
-behavior and make no cleanup claim. Never interpret an unauthenticated or
-ambiguous failure as a committed sweep. If an earlier attempt may have
-committed, resolve it under the same source before advancing the local queue.
+If any attempt may have committed, resolve it under the same source before
+advancing the local queue. Advance after verifying the signed sweep receipt.
 
 ## Integration checks
 
@@ -129,4 +121,4 @@ with the same stable coordination key. Verify rollback of both selection
 state and payer custody when any end fails. After a sweep and a later Select,
 replay the sweep and verify the later generation survives with the original
 sweep receipt returned. Exercise the client's restart between sweep commit
-and response, the typed resource collision and the older-server refusal.
+and response, and the typed resource collision.
