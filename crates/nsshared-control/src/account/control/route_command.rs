@@ -4,7 +4,9 @@ use crate::{
     account::AccountError, account::codec::identity, account::codec::require,
     account::control::BootstrapEnvelope, account::control::BootstrapError,
     account::control::EnvelopeDirection, account::control::EnvelopeExpectation,
-    account::control::methods::NODE_ROUTE_CLEAR, account::control::methods::NODE_ROUTE_SELECT,
+    account::control::methods::NODE_ROUTE_CLEAR,
+    account::control::methods::NODE_ROUTE_CLEAR_EXCEPT,
+    account::control::methods::NODE_ROUTE_SELECT,
     account::publication::source_binding::MAX_SOURCE_BYTES,
     account::publication::source_binding::SignedSourceBinding,
     account::publication::source_binding::SourceBinding,
@@ -63,27 +65,53 @@ pub enum RouteAction {
         /// Positive committed generation of the target selection.
         generation: u64,
     },
+    /// End every active selection of the exact source except the optional kept ID.
+    /// Use [`RouteCommand::clear_except`] to supply the kept ID.
+    ClearExcept,
 }
 
-/// Exact request, source/profile and selection identities are mandatory.
+/// Exact request and source/profile identities for a Node route command.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RouteCommand {
     /// Original authenticated source authority.
     pub binding: SignedSourceBinding,
     /// Nonzero immutable request identity within this profile/source.
     pub request_id: [u8; 16],
-    /// Nonzero stable identity for this exact selection.
+    /// Stable selection ID for Select and exact Clear, required to be nonzero.
+    /// For ClearExcept, the ID to keep, with zero encoding no kept selection.
     pub selection_id: [u8; 16],
-    /// Full selection or exact clear target.
+    /// Selection or withdrawal intent.
     pub action: RouteAction,
 }
 impl RouteCommand {
+    /// Construct a source-wide withdrawal, optionally keeping an active selection by ID.
+    /// # Errors
+    /// Refuses invalid command fields, including an explicitly zero kept identity.
+    pub fn clear_except(
+        binding: SignedSourceBinding,
+        request_id: [u8; 16],
+        keep: Option<[u8; 16]>,
+    ) -> Result<Self, RouteError> {
+        if let Some(id) = keep {
+            nonzero(&id)?;
+        }
+        let command = Self {
+            binding,
+            request_id,
+            selection_id: keep.unwrap_or_default(),
+            action: RouteAction::ClearExcept,
+        };
+        command.canonical()?;
+        Ok(command)
+    }
+
     /// The only permitted operation for this command's action.
     #[must_use]
     pub const fn operation(&self) -> &'static str {
         match self.action {
             RouteAction::Select { .. } => NODE_ROUTE_SELECT,
             RouteAction::Clear { .. } => NODE_ROUTE_CLEAR,
+            RouteAction::ClearExcept => NODE_ROUTE_CLEAR_EXCEPT,
         }
     }
     /// Encodes exact fields with SubnetSelection scope and unchanged canonical M6 reference bytes.
@@ -91,7 +119,13 @@ impl RouteCommand {
     /// Refuses invalid identities, source, prefixes, generation or encoded size.
     pub fn canonical(&self) -> Result<Vec<u8>, RouteError> {
         nonzero(&self.request_id)?;
-        nonzero(&self.selection_id)?;
+        if matches!(self.action, RouteAction::ClearExcept) {
+            if self.binding.binding.source_node != self.binding.binding.recipient {
+                return Err(RouteError::Authority);
+            }
+        } else {
+            nonzero(&self.selection_id)?;
+        }
         let mut out = CborWriter::default();
         out.array(5)
             .uint(1)
@@ -102,6 +136,9 @@ impl RouteCommand {
             RouteAction::Clear { generation } => {
                 require(*generation > 0)?;
                 out.array(2).uint(1).uint(*generation);
+            }
+            RouteAction::ClearExcept => {
+                out.array(1).uint(2);
             }
             RouteAction::Select {
                 provider,
@@ -142,6 +179,7 @@ impl RouteCommand {
         let selection_id = input.fixed_bytes()?;
         let count = input.array_up_to(4)?;
         let action = match (input.uint()?, count) {
+            (2, 1) => RouteAction::ClearExcept,
             (1, 2) => RouteAction::Clear {
                 generation: input.uint()?,
             },
@@ -208,7 +246,7 @@ impl RouteCommand {
 pub struct RouteReceipt {
     /// Original exact request; all source and scope facts remain attached.
     pub command: RouteCommand,
-    /// Positive committed selection generation, or exact clear target generation.
+    /// Positive committed Select or exact Clear target generation, zero for ClearExcept.
     pub selection_generation: u64,
     /// Result of the original transaction, never recomputed on replay.
     pub outcome: RouteOutcome,
@@ -223,17 +261,26 @@ pub enum RouteOutcome {
     Cleared = 1,
     /// Exact clear target was absent.
     ClearAbsent = 2,
+    /// The source-wide sweep completed, including when no row needed ending.
+    ClearedExcept = 3,
 }
 impl RouteReceipt {
     /// Original immutable canonical receipt bytes.
     /// # Errors
     /// Refuses invalid command, outcome or target generation disagreement.
     pub fn canonical(&self) -> Result<Vec<u8>, RouteError> {
-        require(self.selection_generation > 0)?;
         match self.command.action {
-            RouteAction::Select { .. } => require(self.outcome == RouteOutcome::Selected)?,
+            RouteAction::Select { .. } => {
+                require(self.outcome == RouteOutcome::Selected && self.selection_generation > 0)?
+            }
             RouteAction::Clear { generation } => require(
-                self.outcome != RouteOutcome::Selected && self.selection_generation == generation,
+                matches!(
+                    self.outcome,
+                    RouteOutcome::Cleared | RouteOutcome::ClearAbsent
+                ) && self.selection_generation == generation,
+            )?,
+            RouteAction::ClearExcept => require(
+                self.outcome == RouteOutcome::ClearedExcept && self.selection_generation == 0,
             )?,
         }
         let mut out = CborWriter::default();
@@ -259,6 +306,7 @@ impl RouteReceipt {
             0 => RouteOutcome::Selected,
             1 => RouteOutcome::Cleared,
             2 => RouteOutcome::ClearAbsent,
+            3 => RouteOutcome::ClearedExcept,
             _ => return Err(RouteError::Authority),
         };
         input.finish()?;
@@ -358,10 +406,17 @@ pub enum RouteDecision {
     Clear,
     /// Record that the exact clear target is absent, leaving current state intact.
     ClearAbsent,
+    /// End active rows of the exact signed source except the kept ID.
+    ClearExcept {
+        /// If present, any active row with this ID in the source is kept.
+        keep: Option<[u8; 16]>,
+    },
 }
 
 /// Compares caller-supplied authority, receipt history and selection without mutation.
 /// Receipt lookup must use the full profile/source/request identity, durably across restart.
+/// The single selection input is for exact Clear. ClearExcept requires the store
+/// to enumerate the exact signed source's active rows under its transaction lock.
 /// # Errors
 /// Refuses caller, signature, changed request, malformed retained state or stale source.
 pub fn decide_route_command(
@@ -389,6 +444,9 @@ pub fn decide_route_command(
     }
     match request.action {
         RouteAction::Select { .. } => Ok(RouteDecision::Select),
+        RouteAction::ClearExcept => Ok(RouteDecision::ClearExcept {
+            keep: (request.selection_id != [0; 16]).then_some(request.selection_id),
+        }),
         RouteAction::Clear { generation } => {
             if let Some(selection) = selection {
                 selection.command.canonical()?;

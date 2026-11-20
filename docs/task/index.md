@@ -257,3 +257,5 @@ Each task is a single line linking to its detail file. All detailed information 
 - [x] [**ResourceAuthority retirement floor**](20261119-0328-resource-authority-floor.md) `P1`
 
 - [x] [**Resource authority floor follow-up vectors**](20261119-0357-resource-authority-floor-vectors.md) `P1`
+
+- [x] [**Node route clear-except contract**](20261120-1817-node-route-clear-except.md) `P1`
