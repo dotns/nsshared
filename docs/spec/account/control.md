@@ -186,6 +186,7 @@ supported. Unknown operations are refused.
 | `GATEWAY_MATERIAL_STATUS` | `gateway.material_status` | this document |
 | `NODE_ROUTE_SELECT` | `node.route.select` | this document |
 | `NODE_ROUTE_CLEAR` | `node.route.clear` | this document |
+| `NODE_ROUTE_CLEAR_EXCEPT` | `node.route.clear-except.v1` | this document |
 | `NODE_L3_STATUS` | `node.l3.status` | this document |
 | `SERVICE_CONTROL` | `service.control.v1` | this document |
 | `CONFIG_STREAM`, `CONFIG_STREAM_PATH` | `config.stream`, `/api/v1/config/stream` | [publication](publication.md#subscription-requests-and-stream-delivery) |
@@ -1008,13 +1009,14 @@ Route payloads are exact canonical CBOR with minimal integers, definite lengths,
 no extra fields and no trailing bytes. Integers are unsigned u64 unless stated.
 Complete command, receipt and response payloads are bounded by 16,384 encoded
 bytes. Identity fields are complete validated 32-byte Ed25519 public keys. Realm
-text is canonical RealmId. Opaque identities are nonzero 16-byte values. Scope
-text is nonempty, at most 256 UTF-8 bytes, without control characters.
+text is canonical RealmId. Opaque identities are nonzero 16-byte values unless
+the keep slot encodes absence. Scope text is nonempty, at most 256 UTF-8 bytes,
+without control characters.
 
 ### Commands
 
-The confidential operations are `node.route.select` and `node.route.clear`, on
-the control endpoint. They do not reuse gateway-ID operation identifiers.
+The confidential operations are `node.route.select`, `node.route.clear` and
+`node.route.clear-except.v1` on the control endpoint.
 
 `RouteCommand` is `[1, bstr(SignedSourceBinding), request_id, selection_id,
 action]` (`RouteAction`).
@@ -1027,9 +1029,13 @@ action]` (`RouteAction`).
   NSD transaction checks, not inferred from identity or decoded bytes.
 - Clear action is `[1, target_selection_generation]` with a positive generation.
   Clear's source binding, selection identity and generation name an exact target.
-- Full provider I and a stable ServiceRef are required; gateway strings, carrier
-  credentials, gateway-ID fields and unknown appended fields are refused. Request
-  and selection identities are required, not optional.
+- ClearExcept action is `[2]`. The selection-ID slot carries the ID to
+  keep, or 16 zero bytes to keep none. This is the only action that accepts
+  a zero selection-ID slot. The binding recipient must equal its source Node.
+  The versioned operation gives older servers an unknown-operation refusal
+  while preserving the Select and Clear encodings.
+- Select requires a full provider I and stable ServiceRef. All actions require
+  a nonzero request ID. Gateway-ID fields and appended fields are refused.
 
 The signed carrier request nonce is a fresh nonzero transmission-attempt
 identity, independent of the immutable payload `request_id`. The signer equals
@@ -1043,10 +1049,13 @@ enrollment ([publication](publication.md#source-binding)).
 ### Receipts
 
 `RouteReceipt` is `[1, bstr(RouteCommand), selection_generation, outcome]`
-(`RouteOutcome`): outcome 0 selected, 1 cleared, 2 clear target absent.
+(`RouteOutcome`): outcome 0 selected, 1 cleared, 2 clear target absent,
+3 clear-except sweep completed.
 
 - Select generation is NSD's positive committed generation. Clear results keep the
-  exact targeted generation whether cleared or absent.
+  exact targeted generation whether cleared or absent. ClearExcept uses
+  generation zero for every successful sweep, including an empty sweep. This
+  receipt makes no assertion about the existence or generation of the kept ID.
 - A receipt is immutable for its exact profile/source/request identity: every
   original receipt is stored, never only the latest per machine. Original
   receipts survive source replacement and restart with no current mutation
@@ -1072,12 +1081,18 @@ its entire pending immutable request and source/profile with the receipt.
 ### Decisions
 
 `decide_route_command` returns a `RouteDecision` distinguishing Replay from
-Select, Clear and ClearAbsent. Replays verify the original binding, caller and
-exact receipt content, then return before comparing mutation authority with a
+Select, Clear, ClearAbsent and ClearExcept. Replays verify the original binding,
+caller and exact command, then return before comparing mutation authority with a
 replacement source. New requests must match the current source. Clear only
 removes a caller-supplied `CommittedSelection` with the exact binding, identity and
-generation. Receipts of a profile other than the current assigned profile are
-refused, not translated. Errors are reported as `RouteError`.
+generation. ClearExcept directs the store to end every active row with the exact
+signed binding, except any row with the kept ID. It succeeds if the kept ID is
+missing and allocates no generation. The store commits the ends, associated
+custody retirements and immutable receipt in one transaction. Errors are
+reported as `RouteError`.
+
+See the [clear-except interface](../../design/node-route-clear-except/interface.md)
+for NSD and ns integration.
 
 Durable transaction rechecks, generation allocation, receipt lookup and history,
 and restart restoration are NSD responsibilities; pending journals and routing are
