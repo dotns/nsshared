@@ -82,6 +82,8 @@ pub const JWKS_PATH: &str = "/.well-known/jwks.json";
 pub const NODE_ROUTE_SELECT: &str = "node.route.select";
 /// Confidential exact selection withdrawal operation.
 pub const NODE_ROUTE_CLEAR: &str = "node.route.clear";
+/// Confidential source-scoped withdrawal with an optional kept selection.
+pub const NODE_ROUTE_CLEAR_EXCEPT: &str = "node.route.clear-except.v1";
 
 /// Confidential ordinary Node provider report operation, in both directions.
 pub const NODE_SUBNET_REPORT: &str = "node.subnet.report";
