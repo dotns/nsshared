@@ -850,3 +850,242 @@ fn source_publication_absence_and_measured_bound() {
         .is_err()
     );
 }
+
+#[test]
+fn clear_except_command_wire() {
+    use nsshared_codec::cbor::CborWriter;
+
+    let fixtures = vectors();
+    let source = binding(&fixtures, "source-a");
+    let keep_id = [77; 16];
+    for keep in [None, Some(keep_id)] {
+        let selection_id = keep.unwrap_or_default();
+        let mut wire = CborWriter::default();
+        wire.array(5)
+            .uint(1)
+            .bytes(&source.canonical().unwrap())
+            .bytes(&[90; 16])
+            .bytes(&selection_id)
+            .array(1)
+            .uint(2);
+        let wire = wire.into_bytes();
+        let decoded = RouteCommand::decode(&wire).unwrap();
+        assert_eq!(decoded.operation(), "node.route.clear-except.v1");
+        assert_eq!(decoded.canonical().unwrap(), wire);
+        assert_eq!(
+            decoded,
+            RouteCommand::clear_except(source.clone(), [90; 16], keep).unwrap()
+        );
+        let mut extra_field = wire;
+        let action_header = extra_field.len() - 2;
+        extra_field[action_header] = 0x82;
+        extra_field.push(0);
+        assert!(RouteCommand::decode(&extra_field).is_err());
+    }
+    assert!(RouteCommand::clear_except(source.clone(), [0; 16], None).is_err());
+    assert!(RouteCommand::clear_except(source.clone(), [90; 16], Some([0; 16])).is_err());
+    let mut delegated = source;
+    delegated.binding.source_node = delegated.binding.nsd;
+    assert!(RouteCommand::clear_except(delegated, [90; 16], None).is_err());
+    for name in ["select-a", "clear-a"] {
+        let mut legacy = command(&fixtures, name);
+        legacy.selection_id = [0; 16];
+        assert!(legacy.canonical().is_err());
+    }
+}
+
+#[test]
+fn clear_except_receipt_fields_are_action_specific() {
+    use nsshared_codec::cbor::CborWriter;
+    use nsshared_control::account::control::RouteOutcome;
+
+    let fixtures = vectors();
+    let request =
+        RouteCommand::clear_except(binding(&fixtures, "source-a"), [91; 16], None).unwrap();
+    let command_bytes = request.canonical().unwrap();
+    let expected_receipt = RouteReceipt {
+        command: request,
+        selection_generation: 0,
+        outcome: RouteOutcome::ClearedExcept,
+    };
+    for (generation, outcome, valid) in [(0, 3, true), (1, 3, false), (0, 1, false), (0, 4, false)]
+    {
+        let mut wire = CborWriter::default();
+        wire.array(4)
+            .uint(1)
+            .bytes(&command_bytes)
+            .uint(generation)
+            .uint(outcome);
+        let wire = wire.into_bytes();
+        if valid {
+            assert_eq!(RouteReceipt::decode(&wire).unwrap(), expected_receipt);
+            assert_eq!(expected_receipt.canonical().unwrap(), wire);
+        } else {
+            assert!(RouteReceipt::decode(&wire).is_err());
+        }
+    }
+    for name in ["receipt-select-a", "receipt-clear-a"] {
+        let mut legacy = receipt(&fixtures, name);
+        legacy.outcome = RouteOutcome::ClearedExcept;
+        assert!(legacy.canonical().is_err());
+    }
+}
+
+#[test]
+fn clear_except_requires_current_self_source_for_mutation_and_replays_exact_content() {
+    use nsshared_control::account::control::{RouteError, RouteOutcome};
+
+    let fixtures = vectors();
+    let source = binding(&fixtures, "source-a");
+    let replacement = binding(&fixtures, "source-b");
+    let select = command(&fixtures, "select-a");
+    let select_receipt = receipt(&fixtures, "receipt-select-a");
+    let keep_id = select.selection_id;
+    let caller = source.binding.recipient;
+    for keep in [None, Some(keep_id)] {
+        let request = RouteCommand::clear_except(source.clone(), [92; 16], keep).unwrap();
+        assert_eq!(
+            decide_route_command(&request, caller, &source.binding, None, None).unwrap(),
+            RouteDecision::ClearExcept { keep }
+        );
+        assert!(matches!(
+            decide_route_command(&request, caller, &replacement.binding, None, None),
+            Err(RouteError::Authority)
+        ));
+        let original = RouteReceipt {
+            command: request.clone(),
+            selection_generation: 0,
+            outcome: RouteOutcome::ClearedExcept,
+        };
+        let restored = RouteReceipt::decode(&original.canonical().unwrap()).unwrap();
+        let later_selection = CommittedSelection {
+            command: select.clone(),
+            generation: select_receipt.selection_generation + 1,
+        };
+        for current in [&source.binding, &replacement.binding] {
+            assert_eq!(
+                decide_route_command(
+                    &request,
+                    caller,
+                    current,
+                    Some(&restored),
+                    Some(&later_selection)
+                )
+                .unwrap(),
+                RouteDecision::Replay(Box::new(original.clone()))
+            );
+        }
+        assert!(matches!(
+            decide_route_command(
+                &request,
+                source.binding.nsd,
+                &source.binding,
+                Some(&restored),
+                None
+            ),
+            Err(RouteError::Authority)
+        ));
+        let changed =
+            RouteCommand::clear_except(source.clone(), request.request_id, Some([98; 16])).unwrap();
+        assert!(matches!(
+            decide_route_command(&changed, caller, &source.binding, Some(&restored), None),
+            Err(RouteError::Conflict)
+        ));
+        let mut reused = select.clone();
+        reused.request_id = request.request_id;
+        assert!(matches!(
+            decide_route_command(&reused, caller, &source.binding, Some(&restored), None),
+            Err(RouteError::Conflict)
+        ));
+        let next_source =
+            RouteCommand::clear_except(replacement.clone(), request.request_id, keep).unwrap();
+        assert_eq!(
+            decide_route_command(&next_source, caller, &replacement.binding, None, None).unwrap(),
+            RouteDecision::ClearExcept { keep }
+        );
+    }
+    assert!(matches!(
+        decide_route_command(
+            &RouteCommand::clear_except(source, select.request_id, None).unwrap(),
+            caller,
+            &select.binding.binding,
+            Some(&select_receipt),
+            None
+        ),
+        Err(RouteError::Conflict)
+    ));
+}
+
+#[test]
+fn clear_except_carriers_bind_operation_signer_and_attempt() {
+    use ed25519_dalek::{Signer as _, SigningKey};
+    use nsshared_control::account::control::{NODE_ROUTE_CLEAR, RouteOutcome};
+
+    let source = binding(&vectors(), "source-a");
+    let node = source.binding.recipient;
+    let nsd = source.binding.nsd;
+    let request = RouteCommand::clear_except(source, [93; 16], Some([77; 16])).unwrap();
+    let nonce = [94; 16];
+    let mut envelope = BootstrapEnvelope {
+        direction: EnvelopeDirection::Request,
+        signer: node,
+        recipient: Some(nsd),
+        kind: request.operation().into(),
+        unix_seconds: 100,
+        nonce,
+        payload: request.canonical().unwrap(),
+        signature: [0; 64],
+    };
+    let node_key = SigningKey::from_bytes(&[1; 32]);
+    envelope.signature = node_key.sign(&envelope.signing_input().unwrap()).to_bytes();
+    let mut expected = EnvelopeExpectation {
+        pins: &pins(node),
+        direction: EnvelopeDirection::Request,
+        recipient: nsd,
+        kind: request.operation(),
+        now_seconds: 100,
+        previous_acceptance_seconds: None,
+    };
+    assert_eq!(
+        RouteCommand::from_envelope(&envelope, &expected, nsd).unwrap(),
+        request
+    );
+
+    envelope.kind = NODE_ROUTE_CLEAR.into();
+    envelope.signature = node_key.sign(&envelope.signing_input().unwrap()).to_bytes();
+    expected.kind = NODE_ROUTE_CLEAR;
+    assert!(RouteCommand::from_envelope(&envelope, &expected, nsd).is_err());
+
+    let response = RouteResponse {
+        receipt: RouteReceipt {
+            command: request.clone(),
+            selection_generation: 0,
+            outcome: RouteOutcome::ClearedExcept,
+        },
+        replayed: true,
+    };
+    envelope.direction = EnvelopeDirection::Response;
+    envelope.signer = nsd;
+    envelope.recipient = Some(node);
+    envelope.kind = request.operation().into();
+    envelope.payload = response.canonical().unwrap();
+    envelope.signature = SigningKey::from_bytes(&[2; 32])
+        .sign(&envelope.signing_input().unwrap())
+        .to_bytes();
+    let expected = EnvelopeExpectation {
+        pins: &pins(nsd),
+        direction: EnvelopeDirection::Response,
+        recipient: node,
+        kind: request.operation(),
+        now_seconds: 100,
+        previous_acceptance_seconds: None,
+    };
+    assert_eq!(
+        RouteResponse::from_envelope(&envelope, &expected, &request, nonce).unwrap(),
+        response
+    );
+    assert!(RouteResponse::from_envelope(&envelope, &expected, &request, [95; 16]).is_err());
+    let changed =
+        RouteCommand::clear_except(request.binding.clone(), request.request_id, None).unwrap();
+    assert!(RouteResponse::from_envelope(&envelope, &expected, &changed, nonce).is_err());
+}

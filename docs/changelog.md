@@ -1,3 +1,11 @@
+## 2026-11-20 [feature]
+
+Add the signed `node.route.clear-except.v1` operation to end active choices
+of one exact current source while optionally keeping one selection ID.
+Record an immutable sweep receipt without allocating a selection generation.
+Preserve Select and exact Clear wire encodings. Prepare 0.19.0 for the new
+Rust enum variants and document atomic NSD custody retirement and ns recovery.
+
 ## 2026-11-19 [test]
 
 Add resource authority floor vectors for migrating a schema 1 recipient at the
