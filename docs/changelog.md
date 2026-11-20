@@ -1,3 +1,7 @@
+## 2026-11-06 23:29 [progress]
+
+Complete the independent public ingress host contract task after PR #24 merged and the NSGW and NSD consumers reached production. NSD retained `35.187.156.210` on the gateway record while WireGuard remained unadvertised.
+
 ## 2026-11-19 [test]
 
 Add resource authority floor vectors for migrating a schema 1 recipient at the

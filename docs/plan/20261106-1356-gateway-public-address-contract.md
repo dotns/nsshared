@@ -1,6 +1,6 @@
 # 20261106-1356-gateway-public-address-contract Report public ingress host independently of WG transport
 
-- **status**: implementing
+- **status**: completed
 - **createdAt**: 2026-11-06 13:56
 - **approvedAt**: 2026-11-06 13:56
 - **relatedTask**: 20261106-1356-gateway-public-address-contract
