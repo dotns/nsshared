@@ -697,7 +697,7 @@ impl ListenerIntent {
 /// Computes the digest for a complete recipient snapshot CBOR value.
 ///
 /// # Errors
-/// Returns an error if the value is outside the canonical subset.
+/// Returns an error for invalid v3 content or a value outside the canonical subset.
 pub fn snapshot_digest(snapshot: &Value) -> Result<Digest, ContractError> {
     super::snapshot::Snapshot::from_value(snapshot)?;
     Ok(domain_digest(

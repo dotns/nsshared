@@ -18,33 +18,42 @@ noncanonical CBOR, duplicate map keys, nonminimal item heads, invalid service
 references, stale body/header echoes, and malformed typed snapshots are
 rejected. The raw envelope is private to the crate.
 
-Snapshot content has its own required `schema` field, currently integer `2`,
-and uses the `ns.service.snapshot.v2` digest domain. Resources contain the
-publisher's `node6` and published port. The former `vip` field is rejected,
-including when its value is null. The default snapshot and message decoders
-reject v1 snapshots, which have no `schema` field and use the
-`ns.service.snapshot.v1` digest domain. An explicit unsupported schema returns
-`unsupported-version`; an unknown field returns `unsupported-field`.
-The additional `SNAPSHOT_V2_CAPABILITY` (`service_snapshot.v2`) declares snapshot
-v2 support alongside `service_control.v1`. A dual-version NSD selects V2 only
-when the authenticated session advertises this additional capability; an existing
-service-control peer without it receives V1. This crate exposes the wire formats;
-capability advertisement and session selection belong to the caller.
+Service sessions require both `service_control.v1` and `service_snapshot.v3`
+(`SNAPSHOT_V3_CAPABILITY`). Node and enrolled gateway clients and NSD enforce
+the capability during authenticated session admission. The snapshot content has
+its own integer `schema: 3` and uses SHA-256 over the ASCII domain
+`ns.service.snapshot.v3`, a zero byte and the canonical content. The live
+snapshot and message codecs accept only schema 3 snapshot content.
 
-`Snapshot::canonical_for(SnapshotWireVersion::V1)` produces the legacy map
-without `schema`, with `vip: null` on every resource and the
-`ns.service.snapshot.v1` digest domain. It preserves Node6-based resource and route
-data; it does not allocate service VIPs. `Message::encode_for_snapshot` selects
-this representation for `SnapshotPush` and leaves other message kinds unchanged.
-Both versions run the same scope, ordering, permission and message validation.
-The default `Snapshot::canonical` and `Message::encode` still produce V2.
+Each consumer route carries `publisher_state` as the exact text `ready` or
+`waiting-successor`, and `publisher_incarnation` as the exact map
+`{runtime_id: bstr(16), generation: uint}`. Both incarnation components must
+be nonzero. The route matches the resource's publisher identity, Node6 address
+and port and requires a grant for the snapshot target and a valid protocol
+subset. Consumer grants require their matching route. A publisher's own
+listener may carry inbound grants addressed to other identities. A resource
+can also serve as endpoint metadata without granting Service use. A withdrawal excludes all active entries for the same ServiceRef.
 
-The caller must sign the returned message bytes and bind the chosen version and
-digest to the session. ACK, Ready, leases, retained snapshots and reconnect or
-restart recovery must use that session's actual representation and digest, not
-the default V2 digest. This API does not rewrite those proofs automatically or
-add V1 decoding to new clients. Deploy dual-version NSD support before clients
-that advertise V2; end-to-end mixed-version behavior is a caller acceptance gate.
+Waiting identifies the authenticated successor, retains the authorized endpoint,
+and gives zero forwarding permission. Ready identifies a confirmed runtime.
+A ready route still requires a successful consumer lease bound to its exact
+incarnation. A consumer observes the state and tuple on authenticated control
+and fences older leases and their forwarding permits.
+
+A successful consumer `lease.result` requires the same incarnation map and
+the exact consumer sequence, snapshot revision and snapshot digest. The result
+envelope continues to bind the consumer runtime. Publisher results and negative
+lease results omit the incarnation field. `lease.acquire`, `listener.ready`
+and `lease.refresh` retain their body shapes. The signed
+`publisher-not-ready` error for a current acquire indicates an authorized
+successor awaiting confirmation and calls for snapshot refresh. Only a
+verified waiting snapshot authorizes holding an opening.
+
+The cutover requires coordinated deployment. NSD verifies historical digest and
+scope using the stored schema, then regenerates live heads and outbox entries
+from current authority at strictly higher revisions. Historical routes lack a
+publisher incarnation. NSD retires prior sessions and ACKs, fences their lease
+replay namespace and requires fresh snapshot application.
 
 `ReportContent::canonical`, `ListenerIntent::canonical`, and
 `Snapshot::canonical` return domain-separated SHA-256 digests. A report contains

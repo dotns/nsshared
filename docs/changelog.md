@@ -1,3 +1,14 @@
+## 2026-11-21 [feature]
+
+Prepare 0.20.0 with Service snapshot schema 3 and mandatory
+`service_snapshot.v3` session support. Consumer routes carry publisher
+readiness and a nonzero runtime incarnation. A waiting route retains the
+authorized endpoint with forwarding closed. Consumer lease successes bind the
+publisher incarnation and the applied snapshot proof. The signed
+`publisher-not-ready` acquire refusal prompts a snapshot refresh. Add strict
+pairing and withdrawal validation, independent wire vectors, and coordinated
+cutover guidance for Service publishers and consumers.
+
 ## 2026-11-20 [feature]
 
 Add the signed `node.route.clear-except.v1` operation to end active choices

@@ -21,17 +21,17 @@ pub mod contract {
 /// Strongly typed service-control messages. The raw CBOR value is private.
 pub mod message {
     pub use nsshared_control::service::{
-        LeaseAcquire, LeaseResult, Message, MessageBody, MessageKind, PortProposal, PortResult,
-        ReadyProof, ReportAccepted, ReportBinding, ReportReplace, RuntimeBind, RuntimeFloorResult,
-        ServiceLeaseRef, SnapshotAck, SnapshotPush,
+        LeaseAcquire, LeaseResult, Message, MessageBody, MessageKind, PUBLISHER_NOT_READY,
+        PortProposal, PortResult, ReadyProof, ReportAccepted, ReportBinding, ReportReplace,
+        RuntimeBind, RuntimeFloorResult, ServiceLeaseRef, SnapshotAck, SnapshotPush,
     };
 }
 
 /// Typed full recipient snapshots. Every nested map and collection is validated.
 pub mod snapshot {
     pub use nsshared_control::service::{
-        Grant, PublisherListener, Resource, Route, SNAPSHOT_V2_CAPABILITY, Snapshot,
-        SnapshotWireVersion, Withdrawal,
+        Grant, PublisherIncarnation, PublisherListener, PublisherState, Resource, Route,
+        SNAPSHOT_V3_CAPABILITY, Snapshot, Withdrawal,
     };
 }
 

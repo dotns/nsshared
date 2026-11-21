@@ -4,7 +4,7 @@ use crate::{
     account::AccountError, account::control::BootstrapEnvelope, account::control::BootstrapError,
     account::control::EnvelopeDirection, account::control::EnvelopeExpectation,
     account::control::MAX_CONTROL_BODY, account::control::SERVICE_CONTROL, service::ContractError,
-    service::Id, service::Message, service::MessageBody,
+    service::Id, service::Message, service::MessageBody, service::PUBLISHER_NOT_READY,
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use nsshared_codec::{cbor::CborReader, cbor::CborWriter};
@@ -232,9 +232,10 @@ pub fn validate_unary_reply(
     if !bootstrap {
         require(request.authority_epoch == reply.authority_epoch)?;
     }
-    if matches!(reply.body, MessageBody::Error(_)) {
+    if let MessageBody::Error(code) = &reply.body {
         require(
-            request.runtime_generation.is_some()
+            (code != PUBLISHER_NOT_READY || matches!(&request.body, MessageBody::LeaseAcquire(_)))
+                && request.runtime_generation.is_some()
                 && request.runtime_id.is_some()
                 && reply.authority_epoch.is_some_and(|epoch| epoch > 0)
                 && reply.session_seq.is_none(),
