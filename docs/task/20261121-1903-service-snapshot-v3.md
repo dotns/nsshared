@@ -24,3 +24,10 @@ Implementing and verifying the Service snapshot v3 contract.
 The approved scope covers the shared wire contract, vectors and release metadata.
 
 - complete: The targeted Service suite passed all 34 tests.
+
+## Review follow-up
+
+Specify the signed grant continuity floor and cover rejection of a publisher
+success with an incarnation and a push with noncanonical snapshot content.
+
+Completed with full `just qa` coverage and the existing wire format.

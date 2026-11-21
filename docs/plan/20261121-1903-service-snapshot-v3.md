@@ -42,3 +42,17 @@ Approved for implementation. Consumer fencing starts at authenticated observatio
 The original codec accepted an unbound consumer success and refused the v3
 waiting route and signed acquire refusal. The targeted Service suite passes
 with strict shape, scope, protocol, transition and vector coverage.
+
+## Review follow-up
+
+The existing grant wire field carries the durable per-binding version, while
+the public field documentation describes the compiler version. The decoder
+already checks the publisher result shape and canonical snapshot content.
+
+Use the signed grant version as the continuity floor and specify the producer
+and consumer obligations for continuity across publisher replacements. A
+regrant must advance the floor even when its authorization digest is identical.
+Keep the current wire layout and crate version. Exercise the distinction and
+both decoder checks through the existing Service tests.
+
+Full `just qa` passed, including the continuity and decoder regression tests.
