@@ -115,7 +115,13 @@ pub struct Grant {
     pub consumer_identity: Identity,
     /// Authorized protocol subset of the corresponding resource.
     pub allowed_protocols: Protocols,
-    /// Existing authorization compiler version.
+    /// NSD-issued continuity floor for this Service and consumer binding.
+    ///
+    /// In a signed snapshot, NSD must keep this version stable through a
+    /// same-authority publisher replacement and advance it on every custody
+    /// or authorization break. NSD must persist the advance across omissions
+    /// and regrants, including loss and restoration between projections.
+    /// Consumers must discard held openings for the binding when it advances.
     pub policy_version: u64,
     /// Digest of compiled service authorization.
     pub policy_digest: Digest,

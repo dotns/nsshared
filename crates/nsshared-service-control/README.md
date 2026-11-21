@@ -40,6 +40,22 @@ A ready route still requires a successful consumer lease bound to its exact
 incarnation. A consumer observes the state and tuple on authenticated control
 and fences older leases and their forwarding permits.
 
+The signed consumer grant's `policy_version` is the monotonic continuity floor
+for its `(ServiceRef, consumer_identity)` binding. NSD must keep it stable
+through a publisher runtime replacement under the same custody and effective
+authorization. NSD must durably advance it on every break in custody or
+authorization, including a denial, withdrawal, or binding change. A loss and
+restoration between projections (A → B → A) must still produce a higher version
+when the grant reappears, even if the route and `policy_digest` match their
+previous values. NSD must check this floor against current authority at
+projection and lease issuance, including before returning a replayed result.
+
+The consumer must associate each held opening with the floor in its verified
+grant and discard held openings when the authenticated floor advances or the
+binding is omitted or withdrawn. A replacement can preserve held openings only
+while the binding and floor remain unchanged. Release requires current
+authorization and a usable lease for the confirmed publisher incarnation.
+
 A successful consumer `lease.result` requires the same incarnation map and
 the exact consumer sequence, snapshot revision and snapshot digest. The result
 envelope continues to bind the consumer runtime. Publisher results and negative

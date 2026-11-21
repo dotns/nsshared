@@ -452,30 +452,36 @@ fn snapshot_v3_rejects_missing_version_and_legacy_resource_vip() {
     assert!(Snapshot::decode(&encode_canonical(&Value::Map(fields)).unwrap()).is_err());
 }
 
-#[allow(
-    clippy::panic,
-    reason = "test fixture must contain envelope and body maps"
-)]
 fn snapshot_message_bytes(content: Value, domain: &str) -> Vec<u8> {
+    snapshot_message_with_content(encode_canonical(&content).unwrap(), domain)
+}
+
+fn snapshot_message_with_content(content: Vec<u8>, domain: &str) -> Vec<u8> {
     let push = message(MessageBody::SnapshotPush(SnapshotPush {
         snapshot: snapshot(),
     }));
-    let Value::Map(mut envelope) = decode_canonical(&push.encode().unwrap()).unwrap() else {
-        panic!("message map");
-    };
-    let (_, Value::Map(body)) = envelope.iter_mut().find(|(key, _)| key == "body").unwrap() else {
-        panic!("body map");
-    };
-    let content = encode_canonical(&content).unwrap();
+    let mut envelope = decode_canonical(&push.encode().unwrap()).unwrap();
+    let body = named(&mut envelope, "body");
     let digest = nsshared_control::service::domain_digest(domain, &content);
-    for (key, value) in body {
-        match key.as_str() {
-            "content" => *value = Value::Bytes(content.clone()),
-            "snapshot_digest" => *value = Value::Bytes(digest.to_vec()),
-            _ => {}
-        }
-    }
-    encode_canonical(&Value::Map(envelope)).unwrap()
+    *named(body, "content") = Value::Bytes(content);
+    *named(body, "snapshot_digest") = Value::Bytes(digest.to_vec());
+    encode_canonical(&envelope).unwrap()
+}
+
+#[test]
+fn snapshot_push_rejects_noncanonical_v3_content_with_matching_digest() {
+    let (mut content, _) = snapshot().canonical().unwrap();
+    let domain = "ns.service.snapshot.v3";
+    assert!(Message::decode(&snapshot_message_with_content(content.clone(), domain)).is_ok());
+
+    // Encode the same map length using an overlong CBOR item head.
+    assert_eq!(content[0], 0xa8);
+    content[0] = 0xb8;
+    content.insert(1, 8);
+    assert_eq!(
+        Message::decode(&snapshot_message_with_content(content, domain)),
+        Err(ContractError::InvalidEncoding)
+    );
 }
 
 #[test]
@@ -614,6 +620,35 @@ fn snapshot_v3_vectors_bind_publisher_state_and_incarnation() {
 }
 
 #[test]
+fn snapshot_v3_distinguishes_publisher_replacement_from_regrant() {
+    let original = snapshot();
+    let mut replacement = original.clone();
+    replacement.snapshot_revision += 1;
+    replacement.routes[0].publisher_incarnation = PublisherIncarnation {
+        runtime_id: [11; 16],
+        generation: 3,
+    };
+    let (content, replacement_digest) = replacement.canonical().unwrap();
+    let replacement = Snapshot::decode(&content).unwrap();
+    assert_eq!(replacement.grants[0], original.grants[0]);
+
+    // The same authorization can return after an intervening withdrawal.
+    let mut regrant = replacement.clone();
+    regrant.grants[0].policy_version += 1;
+    let (content, regrant_digest) = regrant.canonical().unwrap();
+    let regrant = Snapshot::decode(&content).unwrap();
+    assert_eq!(
+        regrant.grants[0].policy_version,
+        original.grants[0].policy_version + 1
+    );
+    assert_eq!(
+        regrant.grants[0].policy_digest,
+        original.grants[0].policy_digest
+    );
+    assert_ne!(regrant_digest, replacement_digest);
+}
+
+#[test]
 fn consumer_and_publisher_results_match_independent_vectors() {
     let vectors = canonical_vectors();
     let mut publisher = cases()
@@ -655,6 +690,19 @@ fn consumer_and_publisher_results_match_independent_vectors() {
         generation: 2,
     });
     assert_eq!(publisher.encode(), Err(ContractError::UnsupportedField));
+
+    let publisher_bytes =
+        nsshared_testkit::hex::unhex(vectors["publisher_result_cbor"].as_str().unwrap());
+    let mut publisher_wire = decode_canonical(&publisher_bytes).unwrap();
+    let Value::Map(body) = named(&mut publisher_wire, "body") else {
+        unreachable!()
+    };
+    body.push(("publisher_incarnation".into(), incarnation_value()));
+    assert_eq!(
+        Message::decode(&encode_canonical(&publisher_wire).unwrap()),
+        Err(ContractError::UnsupportedField)
+    );
+
     let MessageBody::LeaseResult(lease) = &mut consumer.body else {
         unreachable!()
     };
