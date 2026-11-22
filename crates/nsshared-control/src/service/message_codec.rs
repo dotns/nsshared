@@ -9,7 +9,7 @@ use super::message::{
     ReportAccepted, ReportBinding, ReportReplace, RuntimeBind, RuntimeFloorResult, ServiceLeaseRef,
     SnapshotAck, SnapshotPush,
 };
-use super::snapshot::{Snapshot, SnapshotWireVersion, proposal_from_value, proposal_value};
+use super::snapshot::{PublisherIncarnation, Snapshot, proposal_from_value, proposal_value};
 use nsshared_codec::cbor::value::{Value, encode_canonical};
 
 impl Message {
@@ -18,22 +18,7 @@ impl Message {
     /// # Errors
     /// Returns an error for invalid binding, content or canonical CBOR.
     pub fn encode(&self) -> Result<Vec<u8>, ContractError> {
-        self.encode_for_snapshot(SnapshotWireVersion::V2)
-    }
-
-    /// Encodes a message using the session's selected snapshot format.
-    ///
-    /// Only `SnapshotPush` varies by version. All message, scope and snapshot
-    /// validation runs before producing the selected representation. Sign these
-    /// returned bytes as the control payload. The default decoder accepts V2 only.
-    ///
-    /// # Errors
-    /// Returns an error for invalid binding, content or canonical CBOR.
-    pub fn encode_for_snapshot(
-        &self,
-        version: SnapshotWireVersion,
-    ) -> Result<Vec<u8>, ContractError> {
-        let mut envelope = RawEnvelope {
+        let envelope = RawEnvelope {
             kind: self.body.kind().as_str().to_owned(),
             nsd_id: self.nsd_id,
             network_id: self.network_id,
@@ -46,11 +31,6 @@ impl Message {
             body: self.body.value()?,
         };
         envelope.validate()?;
-        if version == SnapshotWireVersion::V1
-            && let MessageBody::SnapshotPush(body) = &self.body
-        {
-            envelope.body = snapshot_push_value(&body.snapshot, version)?;
-        }
         Ok(encode_canonical(&envelope.value())?)
     }
 
@@ -108,9 +88,7 @@ impl MessageBody {
             Self::ReportHeadResult(body) | Self::ReportAccepted(body) => {
                 report_accepted_value(body)
             }
-            Self::SnapshotPush(body) => {
-                snapshot_push_value(&body.snapshot, SnapshotWireVersion::V2)?
-            }
+            Self::SnapshotPush(body) => snapshot_push_value(&body.snapshot)?,
             Self::SnapshotAck(body) => map(vec![
                 ("snapshot_revision", Value::UInt(body.snapshot_revision)),
                 ("snapshot_digest", bytes(body.snapshot_digest)),
@@ -224,11 +202,8 @@ impl MessageBody {
     }
 }
 
-fn snapshot_push_value(
-    snapshot: &Snapshot,
-    version: SnapshotWireVersion,
-) -> Result<Value, ContractError> {
-    let (content, digest) = snapshot.canonical_for(version)?;
+fn snapshot_push_value(snapshot: &Snapshot) -> Result<Value, ContractError> {
+    let (content, digest) = snapshot.canonical()?;
     Ok(map(vec![
         ("snapshot_revision", Value::UInt(snapshot.snapshot_revision)),
         ("snapshot_digest", bytes(digest)),
@@ -392,6 +367,9 @@ fn lease_result_value(body: &LeaseResult) -> Value {
         ),
         ("snapshot_digest".into(), option_bytes(body.snapshot_digest)),
     ]);
+    if let Some(incarnation) = body.publisher_incarnation {
+        fields.push(("publisher_incarnation".into(), incarnation.value()));
+    }
     Value::Map(fields)
 }
 
@@ -417,6 +395,11 @@ fn lease_result_from_value(fields: &[(String, Value)]) -> Result<LeaseResult, Co
         result: text(field(fields, "result")?)?.to_owned(),
         snapshot_revision: optional_uint(field(fields, "snapshot_revision")?)?,
         snapshot_digest: optional_fixed(field(fields, "snapshot_digest")?)?,
+        publisher_incarnation: fields
+            .iter()
+            .find(|(name, _)| name == "publisher_incarnation")
+            .map(|(_, value)| PublisherIncarnation::from_value(value))
+            .transpose()?,
     })
 }
 

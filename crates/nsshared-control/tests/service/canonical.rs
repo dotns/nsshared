@@ -117,7 +117,7 @@ fn independent_snapshot_vector() {
     let nsd: [u8; 16] = std::array::from_fn(|index| index as u8);
     let network: [u8; 16] = std::array::from_fn(|index| (index + 16) as u8);
     let snapshot = Value::Map(vec![
-        ("schema".into(), Value::UInt(2)),
+        ("schema".into(), Value::UInt(3)),
         ("withdrawals".into(), Value::Array(vec![])),
         ("resources".into(), Value::Array(vec![])),
         ("routes".into(), Value::Array(vec![])),
@@ -135,11 +135,11 @@ fn independent_snapshot_vector() {
     ]);
     assert_eq!(
         hex(&encode_canonical(&snapshot).unwrap()),
-        field(&vectors, "snapshot_empty_cbor")
+        field(&vectors, "snapshot_v3_empty_cbor")
     );
     assert_eq!(
         hex(&snapshot_digest(&snapshot).unwrap()),
-        field(&vectors, "snapshot_empty_sha256")
+        field(&vectors, "snapshot_v3_empty_sha256")
     );
 }
 

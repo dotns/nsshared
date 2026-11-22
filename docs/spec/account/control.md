@@ -1250,8 +1250,11 @@ unavailable. Profile publication alone grants no traffic authority.
 
 The carrier maps M6 service control onto the confidential control endpoint. It
 has no transport, persistence, session state or I/O. It replaces the JSON
-ControlEnvelope carrier of the M6 service lifecycle; the M6 schema, runtime and
-admission state are unchanged and no publication family is added.
+ControlEnvelope carrier of the M6 service lifecycle. The outer M6 schema is 1.
+Service sessions, including enrolled gateway sessions, require the authenticated
+`service_snapshot.v3` capability alongside `service_control.v1`. The
+[Service snapshot and lease contract](../../../crates/nsshared-service-control/README.md)
+defines the snapshot content schema, digest and runtime fencing.
 
 ### Unary operation
 
@@ -1300,7 +1303,9 @@ session.
 - ReportAccepted matches the submitted revision/digest.
 - Publisher LeaseResult matches service, listener revision/digest and
   `refresh_seq`; consumer LeaseResult additionally matches `consumer_seq` and
-  snapshot revision/digest.
+  snapshot revision/digest. A successful consumer result must name the exact
+  publisher incarnation of the retained ready route. The caller verifies that
+  tuple against the current applied snapshot before activating the lease.
 - On this carrier LeaseAcquire must contain exactly one service. Empty and batched
   requests are refused without changing the underlying M6 list type; use separate
   logical requests with distinct `request_id` and scope/runtime `consumer_seq`
@@ -1313,7 +1318,9 @@ pair and bind errors carry NSD's current positive epoch. The outer nonce and
 retained pending context supply session ownership. Floor without a runtime pair
 cannot receive a representable Error. Such failures, pre-decode failures and
 failures without correlation facts are carrier failures; no runtime or epoch is
-fabricated. Typed negative lease/port results keep their M6 meanings.
+fabricated. `publisher-not-ready` is a signed failure for LeaseAcquire only.
+It is bound to the pending proof by the request ID and outer nonce. A typed
+negative lease result carries no publisher incarnation.
 
 ### Subscription binding
 

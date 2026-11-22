@@ -214,3 +214,5 @@ Each plan is a single line linking to its detail file. All detailed information 
 - [x] [**Resource authority floor follow-up vectors**](20261119-0357-resource-authority-floor-vectors.md) `2026-11-19`
 
 - [x] [**Node route clear-except contract**](20261120-1817-node-route-clear-except.md) `2026-11-20`
+
+- [x] [**Service snapshot v3 contract**](20261121-1903-service-snapshot-v3.md) `2026-11-21`
