@@ -1,3 +1,11 @@
+## 2026-11-22 [docs]
+
+State the carried successor head producer obligation as NSD implements it:
+the reply carries the consumer's current committed head, read in the
+transaction that decides the refusal. When the refused proof's head is still
+current, NSD first commits the projected waiting head in its own
+reconciliation transaction and then decides the request again.
+
 ## 2026-11-22 [feature]
 
 Prepare 0.22.0 with a successor head carried by the signed
