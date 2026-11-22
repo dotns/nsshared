@@ -191,6 +191,42 @@ def document():
         "publisher_incarnation": publisher_incarnation,
     }
     result_envelope = {**error_envelope, "kind": "lease.result", "session_seq": 1}
+    # A publisher-not-ready refusal may carry the consumer's complete successor
+    # head as the exact snapshot.push body, scoped to the refused subject.
+    successor_head = {**waiting_snapshot, "snapshot_revision": 2, "routes": [{
+        **waiting_snapshot["routes"][0],
+        "publisher_incarnation": {"runtime_id": bytes([11]) * 16, "generation": 3},
+    }]}
+
+    def push_body(snapshot, digest=None):
+        return {
+            "snapshot_revision": snapshot["snapshot_revision"],
+            "snapshot_digest": digest or bytes.fromhex(service_digest("ns.service.snapshot.v3", snapshot)),
+            "content": cbor.encode_value(snapshot),
+        }
+
+    consumer_envelope = {**error_envelope, "subject_identity": bytes([7]) * 32}
+    successor = push_body(successor_head)
+    successor_bodies = [
+        ("publisher-not-ready-successor", consumer_envelope,
+         {"code": "publisher-not-ready", "successor": successor}, True),
+        ("successor-other-code", consumer_envelope,
+         {"code": "scope-mismatch", "successor": successor}, False),
+        ("successor-null", consumer_envelope,
+         {"code": "publisher-not-ready", "successor": None}, False),
+        ("successor-other-target", error_envelope,
+         {"code": "publisher-not-ready", "successor": successor}, False),
+        ("successor-other-network", {**consumer_envelope, "network_id": bytes([5]) * 16},
+         {"code": "publisher-not-ready", "successor": successor}, False),
+        ("successor-digest-conflict", consumer_envelope,
+         {"code": "publisher-not-ready", "successor": push_body(successor_head, bytes([9]) * 32)}, False),
+        ("successor-revision-conflict", consumer_envelope,
+         {"code": "publisher-not-ready", "successor": {**successor, "snapshot_revision": 3}}, False),
+        ("successor-extra-field", consumer_envelope,
+         {"code": "publisher-not-ready", "successor": successor, "redirect": "other"}, False),
+        ("successor-with-session", {**consumer_envelope, "session_seq": 1},
+         {"code": "publisher-not-ready", "successor": successor}, False),
+    ]
     return {
         **{
             f"snapshot_v3_{name}_{suffix}": encoded
@@ -212,6 +248,9 @@ def document():
         "error_messages": [
             {"name": name, "cbor": cbor.encode_value({**error_envelope, "body": body}).hex(), "accepted": accepted}
             for name, body, accepted in error_bodies
+        ] + [
+            {"name": name, "cbor": cbor.encode_value({**envelope, "body": body}).hex(), "accepted": accepted}
+            for name, envelope, body, accepted in successor_bodies
         ],
         "report_cbor": cbor.encode_value(report).hex(),
         "report_sha256": service_digest("ns.service.report.v1", report),

@@ -42,13 +42,14 @@ def vectors():
                     ("node_pin", bootstrap_envelope.pin(node)),
                     ("authority_pin", bootstrap_envelope.pin(authority)), *fields.items()])
 
-    def pair(name, request, reply, accepted=True, empty=False, **changes):
+    def pair(name, request, reply, accepted=True, empty=False, fields=(), **changes):
         nonce = changes.pop('request_nonce', 20 + request['network_id'][0])
         changes.setdefault('nonce', nonce)
         raw_request = cbor.encode_value(request)
         raw_reply = b"" if empty else cbor.encode_value(reply)
         emit(name, "reply", envelope(raw_reply, **changes), accepted,
-             request=envelope(raw_request, False, nonce=nonce), outcome="receipt" if empty else "failure" if reply['kind'] == 'error' else "message")
+             request=envelope(raw_request, False, nonce=nonce), outcome="receipt" if empty else "failure" if reply['kind'] == 'error' else "message",
+             **dict(fields))
 
     for network in (4, 5):
         binding = [ident(3), ident(network), 1, ident(6), 2, 3, ident(7)]
@@ -178,6 +179,41 @@ def vectors():
         unavailable = message('error', dict(code='publisher-not-ready'), network, None)
         pair(f'publisher-not-ready-{network}', acquire, unavailable)
         pair(f'publisher-not-ready-for-ack-{network}', ack, unavailable, False)
+        # The refusal may carry the complete successor head as a snapshot.push
+        # body. The consumer derives the push on the acquire's session.
+        publisher = bytes([16])*32
+
+        def head(revision, state='waiting-successor', service=ref):
+            resource = dict(service_ref=service, service_label='web', publisher_identity=publisher,
+                            listener_revision=1, intent_digest=digest, port=40001,
+                            protocols=['tcp', 'udp'], node6=ident(17))
+            route = dict(service_ref=service, destination_identity=publisher, destination_node6=ident(17),
+                         port=40001, publisher_state=state,
+                         publisher_incarnation=dict(runtime_id=ident(18), generation=3))
+            grant = dict(service_ref=service, consumer_identity=node, allowed_protocols=['tcp', 'udp'],
+                         policy_version=1, policy_digest=digest)
+            return dict(schema=3, scope=[node, ident(3), ident(network)], snapshot_revision=revision,
+                        resources=[resource], routes=[route], grants=[grant], listeners=[], withdrawals=[])
+
+        def head_push(value):
+            content = cbor.encode_value(value)
+            return dict(snapshot_revision=value['snapshot_revision'],
+                        snapshot_digest=hashlib.sha256(b'ns.service.snapshot.v3\0'+content).digest(),
+                        content=content)
+
+        def carrying(value):
+            return message('error', dict(code='publisher-not-ready', successor=head_push(value)), network, None)
+
+        carried = message('snapshot.push', head_push(head(2)), network)
+        pair(f'publisher-not-ready-successor-{network}', acquire, carrying(head(2)),
+             fields=[('carried', cbor.encode_value(carried))])
+        if network == 4:
+            pair('successor-same-revision', acquire, carrying(head(1)), False)
+            pair('successor-ready-route', acquire, carrying(head(2, 'ready')), False)
+            pair('successor-other-service', acquire, carrying(head(2, service=[ident(3), ident(network), ident(12)])), False)
+            pair('successor-for-ack', ack, carrying(head(2)), False)
+            later = copy.deepcopy(acquire); later['body']['snapshot_revision'] = 3
+            pair('successor-older-than-proof', later, carrying(head(2)), False)
         error = message('error', dict(code='stale-session'), network, None)
         pair(f"error-session-bound-{network}", acquire, error)
         error['session_seq'] = 3
