@@ -1359,11 +1359,14 @@ is the bare refusal.
   session is refused.
 
 NSD producer obligations: the carried snapshot is the consumer's current
-head as committed by the refusal's own transaction. When the refused proof's
-head is still current, NSD first projects the waiting successor head for that
-consumer and commits it in that transaction. The stream then delivers the same
-revision, digest and content, so the reply grants no visibility the
-recipient's stream would not.
+committed head, read in the transaction that decides the refusal. When the
+refused proof's head is still current, NSD first commits the projected
+waiting successor head in its own reconciliation transaction and then decides
+the request again. A head that another writer advanced in between is carried
+as read: a newer waiting head is carried, and a successor that became Ready
+yields `stale-snapshot` instead. The stream delivers the same revision, digest
+and content, so the reply grants no visibility the recipient's stream would
+not.
 
 Consumer obligations: verify the reply with `validate_unary_reply`, derive
 the push with `carried_successor`, and then compare it with the current
