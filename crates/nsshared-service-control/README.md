@@ -68,8 +68,8 @@ verified waiting snapshot authorizes holding an opening.
 With the `service_successor_head.v1` capability (`SUCCESSOR_HEAD_CAPABILITY`)
 the refusal may carry that waiting snapshot as `{code: "publisher-not-ready",
 successor}` (`MessageBody::PublisherNotReady`). `successor` is the exact
-`snapshot.push` body of the refused subject's complete current head, read in
-the refusal's transaction. Its revision is newer than the acquire's snapshot
+`snapshot.push` body of the refused subject's complete current head, as
+committed by the refusal's transaction. Its revision is newer than the acquire's snapshot
 proof, and its route for the requested Service is `waiting-successor`. The
 reply envelope signature covers it. The consumer fences the refused lease and
 admits the head through its stream snapshot gates in one transition, so it
