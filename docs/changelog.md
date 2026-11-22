@@ -1,3 +1,13 @@
+## 2026-11-22 [feature]
+
+Add the opt-in `snapshot_refresh_v1` subscription capability and the signed
+`config.snapshot.refresh` hint in the SSE event `config-snapshot-refresh.v1`.
+The hint binds the active boot and attempt, one requested scope, the digest of
+the current signed source binding and a per-connection sequence, and only asks
+the subscriber to repeat its signed `config.snapshot` poll. Existing
+subscriptions, publications and Snapshot responses are unchanged. Prepare 0.21.0
+with independent vectors and negative tests.
+
 ## 2026-11-21 [feature]
 
 Prepare 0.20.0 with Service snapshot schema 3 and mandatory

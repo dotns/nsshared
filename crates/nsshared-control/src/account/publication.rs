@@ -1,8 +1,9 @@
-//! Signed publication events and snapshots, the family registry, source bindings and source publications, subscriptions and snapshot requests.
+//! Signed publication events and snapshots, the family registry, source bindings and source publications, subscriptions, snapshot requests and snapshot refresh hints.
 
 pub(in crate::account) mod envelope;
 pub(in crate::account) mod payloads;
 pub(in crate::account) mod registry;
+pub(in crate::account) mod snapshot_refresh;
 pub(in crate::account) mod snapshot_request;
 pub(in crate::account) mod source_binding;
 pub(in crate::account) mod source_publication;
@@ -17,6 +18,11 @@ pub use envelope::{
 pub use registry::{
     FAMILIES, FamilyId, FamilyRegistration, FamilyRegistry, M6Reuse, ReplacementRule,
     publication_channel,
+};
+pub use snapshot_refresh::{
+    MAX_SNAPSHOT_REFRESH_BYTES, MAX_SNAPSHOT_REFRESH_EVENT_BYTES, SNAPSHOT_REFRESH_CAPABILITY,
+    SnapshotRefresh, SnapshotRefreshError, SnapshotRefreshExpectation,
+    validate_snapshot_refresh_event,
 };
 pub use snapshot_request::{
     MAX_SNAPSHOT_REQUEST_BYTES, MAX_SNAPSHOT_SCOPES, PublicationSnapshotRequest,
