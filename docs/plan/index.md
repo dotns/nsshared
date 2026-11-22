@@ -216,3 +216,5 @@ Each plan is a single line linking to its detail file. All detailed information 
 - [x] [**Node route clear-except contract**](20261120-1817-node-route-clear-except.md) `2026-11-20`
 
 - [x] [**Service snapshot v3 contract**](20261121-1903-service-snapshot-v3.md) `2026-11-21`
+
+- [x] [**Snapshot refresh hint contract**](20261122-1950-snapshot-refresh-hint.md) `2026-11-22`

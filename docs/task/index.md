@@ -261,3 +261,5 @@ Each task is a single line linking to its detail file. All detailed information 
 - [x] [**Node route clear-except contract**](20261120-1817-node-route-clear-except.md) `P1`
 
 - [x] [**Service snapshot v3 contract**](20261121-1903-service-snapshot-v3.md) `P1`
+
+- [x] [**Snapshot refresh hint contract**](20261122-1950-snapshot-refresh-hint.md) `P1`
