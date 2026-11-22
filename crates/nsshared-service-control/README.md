@@ -68,10 +68,11 @@ verified waiting snapshot authorizes holding an opening.
 With the `service_successor_head.v1` capability (`SUCCESSOR_HEAD_CAPABILITY`)
 the refusal may carry that waiting snapshot as `{code: "publisher-not-ready",
 successor}` (`MessageBody::PublisherNotReady`). `successor` is the exact
-`snapshot.push` body of the refused subject's complete current committed
-head, read in the transaction that decides the refusal; NSD commits a
-projected waiting head in its own reconciliation transaction before that
-decision. Its revision is newer than the acquire's snapshot proof, and its
+`snapshot.push` body of a complete head of the refused subject that is
+already committed when the refusal is decided, read by the transaction that
+decides it; NSD first commits the waiting successor head in a separate
+projection transaction and never carries a head that exists only in the
+reply. Its revision is newer than the acquire's snapshot proof, and its
 route for the requested Service is `waiting-successor`. The reply envelope
 signature covers it. The consumer fences the refused lease and
 admits the head through its stream snapshot gates in one transition, so it
