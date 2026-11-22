@@ -1,16 +1,72 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use nsshared_control::service::Message;
+use ed25519_dalek::Signer as _;
+use nsshared_control::service::{
+    Grant, LeaseAcquire, Message, MessageBody, Protocols, PublisherIncarnation, PublisherNotReady,
+    PublisherState, Resource, Route, ServiceLeaseRef, ServiceRef, Snapshot, SnapshotPush,
+};
 use nsshared_control::{
     account::control::BootstrapEnvelope, account::control::EnvelopeDirection,
     account::control::EnvelopeExpectation, account::control::EnvelopePins,
     account::control::PendingRequest, account::control::SERVICE_CONTROL,
-    account::control::StreamExpectation, account::control::UnaryReply,
+    account::control::ServiceControlBinding, account::control::StreamExpectation,
+    account::control::UnaryReply, account::control::carried_successor,
     account::control::validate_reverse_result, account::control::validate_stream_event,
     account::control::validate_unary_reply, account::control::validate_unary_request,
     account::publication::PublicationSubscriptionRequest,
 };
-use nsshared_identity::keys::IdentityKey;
+use nsshared_identity::keys::{IdentityKey, IdentitySecret};
+use proptest::prelude::*;
+
+/// The stream binding of the pending request's own session.
+fn session_binding(message: &Message) -> ServiceControlBinding {
+    ServiceControlBinding {
+        nsd_id: message.nsd_id,
+        network_id: message.network_id,
+        runtime_generation: message.runtime_generation.unwrap_or(1),
+        runtime_id: message.runtime_id.unwrap_or([6; 16]),
+        authority_epoch: message.authority_epoch.unwrap_or(1),
+        session_seq: message.session_seq.unwrap_or(1),
+        session_request_id: [7; 16],
+    }
+}
+
+fn check_carried(
+    name: &str,
+    carried: Option<&str>,
+    pending: &PendingRequest,
+    reply: &UnaryReply,
+    stream: &StreamExpectation<'_>,
+) {
+    let result = carried_successor(pending, reply, stream);
+    let Some(expected) = carried else {
+        assert!(matches!(result, Ok(None)), "{name}: {result:?}");
+        return;
+    };
+    let push = result
+        .unwrap_or_else(|e| panic!("{name}: {e:?}"))
+        .unwrap_or_else(|| panic!("{name}: no carried successor"));
+    assert_eq!(
+        push.encode().unwrap(),
+        nsshared_testkit::hex::unhex(expected),
+        "{name}"
+    );
+    let mut other = stream.binding.clone();
+    other.session_seq += 1;
+    let moved = StreamExpectation {
+        binding: &other,
+        ..*stream
+    };
+    assert!(carried_successor(pending, reply, &moved).is_err(), "{name}");
+    let foreign = StreamExpectation {
+        authority: stream.subject,
+        ..*stream
+    };
+    assert!(
+        carried_successor(pending, reply, &foreign).is_err(),
+        "{name}"
+    );
+}
 
 #[test]
 fn contribution_network_sessions() {
@@ -69,6 +125,13 @@ fn contribution_network_sessions() {
                 let result = validate_unary_reply(&envelope, &expected, &pending);
                 assert_eq!(result.is_ok(), accepted, "{}: {result:?}", v.name());
                 if let Ok(reply) = result {
+                    let binding = session_binding(pending.message());
+                    let stream = StreamExpectation {
+                        authority,
+                        subject: node,
+                        binding: &binding,
+                    };
+                    check_carried(v.name(), v.opt("carried"), &pending, &reply, &stream);
                     match reply {
                         UnaryReply::Receipt => assert_eq!(v.get("outcome"), "receipt"),
                         UnaryReply::Failure(message) => {
@@ -162,6 +225,189 @@ fn contribution_network_sessions() {
                 );
             }
             other => panic!("unknown mode {other}"),
+        }
+    }
+}
+
+const NODE: u8 = 1;
+const AUTHORITY: u8 = 2;
+
+fn secret(seed: u8) -> IdentitySecret {
+    IdentitySecret::from_seed([seed; 32])
+}
+
+fn pins(key: IdentityKey) -> EnvelopePins {
+    use sha2::{Digest as _, Sha256};
+    let x = URL_SAFE_NO_PAD.encode(key.as_bytes());
+    let jwk = format!("{{\"crv\":\"Ed25519\",\"kty\":\"OKP\",\"x\":\"{x}\"}}");
+    EnvelopePins::intersect(
+        &[URL_SAFE_NO_PAD.encode(Sha256::digest(jwk.as_bytes()))],
+        &[],
+    )
+    .unwrap()
+}
+
+fn signed(message: &Message, response: bool) -> BootstrapEnvelope {
+    let (from, to) = if response {
+        (AUTHORITY, NODE)
+    } else {
+        (NODE, AUTHORITY)
+    };
+    let mut envelope = BootstrapEnvelope {
+        direction: if response {
+            EnvelopeDirection::Response
+        } else {
+            EnvelopeDirection::Request
+        },
+        signer: secret(from).public(),
+        recipient: Some(secret(to).public()),
+        kind: SERVICE_CONTROL.into(),
+        unix_seconds: 100,
+        nonce: [9; 16],
+        payload: message.encode().unwrap(),
+        signature: [0; 64],
+    };
+    envelope.signature = secret(from)
+        .signing_key()
+        .sign(&envelope.signing_input().unwrap())
+        .to_bytes();
+    envelope
+}
+
+fn service(id: u8) -> ServiceRef {
+    ServiceRef {
+        nsd_id: [3; 16],
+        network_id: [4; 16],
+        service_id: [id; 16],
+    }
+}
+
+fn head(revision: u64, state: PublisherState, id: u8, generation: u64) -> Snapshot {
+    let both = Protocols {
+        tcp: true,
+        udp: true,
+    };
+    Snapshot {
+        target_identity: *secret(NODE).public().as_bytes(),
+        nsd_id: [3; 16],
+        network_id: [4; 16],
+        snapshot_revision: revision,
+        resources: vec![Resource {
+            service_ref: service(id),
+            service_label: "web".into(),
+            publisher_identity: [16; 32],
+            listener_revision: 1,
+            intent_digest: [8; 32],
+            port: 40_001,
+            protocols: both,
+            node6: [17; 16],
+        }],
+        routes: vec![Route {
+            service_ref: service(id),
+            destination_identity: [16; 32],
+            destination_node6: [17; 16],
+            port: 40_001,
+            publisher_state: state,
+            publisher_incarnation: PublisherIncarnation {
+                runtime_id: [18; 16],
+                generation,
+            },
+        }],
+        grants: vec![Grant {
+            service_ref: service(id),
+            consumer_identity: *secret(NODE).public().as_bytes(),
+            allowed_protocols: both,
+            policy_version: 1,
+            policy_digest: [8; 32],
+        }],
+        listeners: vec![],
+        withdrawals: vec![],
+    }
+}
+
+fn acquire(revision: u64) -> Message {
+    Message {
+        nsd_id: [3; 16],
+        network_id: [4; 16],
+        subject_identity: *secret(NODE).public().as_bytes(),
+        runtime_generation: Some(1),
+        runtime_id: Some([6; 16]),
+        authority_epoch: Some(2),
+        request_id: [7; 16],
+        session_seq: Some(3),
+        body: MessageBody::LeaseAcquire(LeaseAcquire {
+            consumer_seq: 1,
+            snapshot_revision: revision,
+            snapshot_digest: [8; 32],
+            services: vec![ServiceLeaseRef {
+                service_ref: service(11),
+                listener_revision: 1,
+                intent_digest: [8; 32],
+            }],
+        }),
+    }
+}
+
+proptest! {
+    /// A carried head is admitted exactly when it is strictly newer than the
+    /// acquire proof and names a waiting successor for the refused Service.
+    /// The derived push is the stream message on the acquire's session.
+    #[test]
+    fn carried_successor_correlates_with_the_refused_acquire(
+        proof in 1_u64..16,
+        revision in 1_u64..16,
+        waiting in any::<bool>(),
+        same_service in any::<bool>(),
+        generation in 1_u64..u64::MAX,
+    ) {
+        let node = secret(NODE).public();
+        let authority = secret(AUTHORITY).public();
+        let (node_pins, authority_pins) = (pins(node), pins(authority));
+        let request = acquire(proof);
+        let state = if waiting {
+            PublisherState::WaitingSuccessor
+        } else {
+            PublisherState::Ready
+        };
+        let successor = head(revision, state, if same_service { 11 } else { 12 }, generation);
+        let reply = Message {
+            session_seq: None,
+            body: MessageBody::PublisherNotReady(PublisherNotReady {
+                successor: SnapshotPush { snapshot: successor.clone() },
+            }),
+            ..request.clone()
+        };
+        let request_expected = EnvelopeExpectation {
+            pins: &node_pins,
+            direction: EnvelopeDirection::Request,
+            recipient: authority,
+            kind: SERVICE_CONTROL,
+            now_seconds: 100,
+            previous_acceptance_seconds: None,
+        };
+        let pending = PendingRequest::from_envelope(&signed(&request, false), &request_expected)
+            .unwrap();
+        let expected = EnvelopeExpectation {
+            pins: &authority_pins,
+            direction: EnvelopeDirection::Response,
+            recipient: node,
+            kind: SERVICE_CONTROL,
+            now_seconds: 100,
+            previous_acceptance_seconds: None,
+        };
+        let result = validate_unary_reply(&signed(&reply, true), &expected, &pending);
+        let admitted = revision > proof && waiting && same_service;
+        prop_assert_eq!(result.is_ok(), admitted, "{:?}", result);
+        if let Ok(reply) = result {
+            let binding = session_binding(&request);
+            let stream = StreamExpectation { authority, subject: node, binding: &binding };
+            let push = carried_successor(&pending, &reply, &stream).unwrap().unwrap();
+            prop_assert_eq!(&push.body, &MessageBody::SnapshotPush(SnapshotPush { snapshot: successor }));
+            prop_assert_eq!(Message::decode(&push.encode().unwrap()).unwrap(), push.clone());
+            prop_assert_eq!(
+                Message { body: request.body.clone(), ..push },
+                request
+            );
         }
     }
 }

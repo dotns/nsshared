@@ -71,7 +71,8 @@ pub use route_command::{
 };
 pub use service_control::{
     PendingRequest, ServiceControlBinding, ServiceControlError, StreamExpectation, UnaryReply,
-    validate_reverse_result, validate_stream_event, validate_unary_reply, validate_unary_request,
+    carried_successor, validate_reverse_result, validate_stream_event, validate_unary_reply,
+    validate_unary_request,
 };
 pub use signed_request::{SignedAccountRequest, SignedUrlScope};
 

@@ -5,9 +5,9 @@ use super::contract::{
     option_text, option_uint, optional_fixed, optional_text, optional_uint, port, text, unsigned,
 };
 use super::message::{
-    LeaseAcquire, LeaseResult, Message, MessageBody, MessageKind, PortResult, ReadyProof,
-    ReportAccepted, ReportBinding, ReportReplace, RuntimeBind, RuntimeFloorResult, ServiceLeaseRef,
-    SnapshotAck, SnapshotPush,
+    LeaseAcquire, LeaseResult, Message, MessageBody, MessageKind, PUBLISHER_NOT_READY, PortResult,
+    PublisherNotReady, ReadyProof, ReportAccepted, ReportBinding, ReportReplace, RuntimeBind,
+    RuntimeFloorResult, ServiceLeaseRef, SnapshotAck, SnapshotPush,
 };
 use super::snapshot::{PublisherIncarnation, Snapshot, proposal_from_value, proposal_value};
 use nsshared_codec::cbor::value::{Value, encode_canonical};
@@ -117,6 +117,10 @@ impl MessageBody {
             Self::PortCancel(body) | Self::PortQuery(body) => proposal_value(body),
             Self::ServiceRetryPort(reference) => map(vec![("service_ref", reference.value())]),
             Self::Error(code) => map(vec![("code", Value::Text(code.clone()))]),
+            Self::PublisherNotReady(body) => map(vec![
+                ("code", Value::Text(PUBLISHER_NOT_READY.into())),
+                ("successor", snapshot_push_value(&body.successor.snapshot)?),
+            ]),
         })
     }
 
@@ -157,14 +161,7 @@ impl MessageBody {
                 })
             }
             MessageKind::ReportAccepted => Self::ReportAccepted(report_accepted(fields)?),
-            MessageKind::SnapshotPush => {
-                let Value::Bytes(content) = field(fields, "content")? else {
-                    return Err(ContractError::InvalidField);
-                };
-                Self::SnapshotPush(SnapshotPush {
-                    snapshot: Snapshot::decode(content)?,
-                })
-            }
+            MessageKind::SnapshotPush => Self::SnapshotPush(snapshot_push(fields)?),
             MessageKind::SnapshotAck => Self::SnapshotAck(SnapshotAck {
                 snapshot_revision: unsigned(field(fields, "snapshot_revision")?)?,
                 snapshot_digest: fixed(field(fields, "snapshot_digest")?)?,
@@ -197,9 +194,24 @@ impl MessageBody {
             MessageKind::ServiceRetryPort => Self::ServiceRetryPort(
                 super::contract::ServiceRef::from_value(field(fields, "service_ref")?)?,
             ),
-            MessageKind::Error => Self::Error(text(field(fields, "code")?)?.to_owned()),
+            MessageKind::Error => match fields.iter().find(|(name, _)| name == "successor") {
+                Some((_, Value::Map(successor))) => Self::PublisherNotReady(PublisherNotReady {
+                    successor: snapshot_push(successor)?,
+                }),
+                Some(_) => return Err(ContractError::InvalidField),
+                None => Self::Error(text(field(fields, "code")?)?.to_owned()),
+            },
         })
     }
+}
+
+fn snapshot_push(fields: &[(String, Value)]) -> Result<SnapshotPush, ContractError> {
+    let Value::Bytes(content) = field(fields, "content")? else {
+        return Err(ContractError::InvalidField);
+    };
+    Ok(SnapshotPush {
+        snapshot: Snapshot::decode(content)?,
+    })
 }
 
 fn snapshot_push_value(snapshot: &Snapshot) -> Result<Value, ContractError> {

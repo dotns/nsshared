@@ -6,6 +6,14 @@ use super::snapshot::PublisherIncarnation;
 /// Signed acquire refusal for an authorized successor awaiting confirmation.
 pub const PUBLISHER_NOT_READY: &str = "publisher-not-ready";
 
+/// The bound consumer runtime accepts a `publisher-not-ready` refusal that
+/// carries its successor head ([`MessageBody::PublisherNotReady`]).
+///
+/// NSD sends a carried successor only to a runtime whose authenticated
+/// Service session holds this capability alongside `service_control.v1` and
+/// `service_snapshot.v3`. Without it the refusal stays the bare error.
+pub const SUCCESSOR_HEAD_CAPABILITY: &str = "service_successor_head.v1";
+
 /// Every message kind in schema 1. Unknown kinds are rejected.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MessageKind {
@@ -293,6 +301,18 @@ pub struct SnapshotPush {
     pub snapshot: super::snapshot::Snapshot,
 }
 
+/// Signed `publisher-not-ready` acquire refusal carrying the successor head.
+///
+/// The wire body is `{code: "publisher-not-ready", successor}`, where
+/// `successor` is the exact `snapshot.push` body of the complete consumer
+/// snapshot that NSD committed for the refused subject and Network. The
+/// enclosing Response envelope signature covers it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PublisherNotReady {
+    /// Complete successor head scoped to the reply subject, NSD and Network.
+    pub successor: SnapshotPush,
+}
+
 /// Complete authenticated envelope exposed to consumers.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Message {
@@ -363,6 +383,8 @@ pub enum MessageBody {
     ServiceRetryPort(ServiceRef),
     /// Stable error code.
     Error(String),
+    /// `publisher-not-ready` error with its carried successor head.
+    PublisherNotReady(PublisherNotReady),
 }
 
 impl MessageBody {
@@ -391,7 +413,7 @@ impl MessageBody {
             Self::PortQuery(_) => MessageKind::PortQuery,
             Self::PortQueryResult(_) => MessageKind::PortQueryResult,
             Self::ServiceRetryPort(_) => MessageKind::ServiceRetryPort,
-            Self::Error(_) => MessageKind::Error,
+            Self::Error(_) | Self::PublisherNotReady(_) => MessageKind::Error,
         }
     }
 }

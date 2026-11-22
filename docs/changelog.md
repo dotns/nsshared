@@ -1,5 +1,17 @@
 ## 2026-11-22 [feature]
 
+Prepare 0.22.0 with a successor head carried by the signed
+`publisher-not-ready` acquire refusal. The negotiated
+`service_successor_head.v1` capability lets the refusal include the consumer's
+complete waiting snapshot as the exact `snapshot.push` body under the reply
+signature. Add `MessageBody::PublisherNotReady` and carrier correlation with
+the refused acquire proof and Service. Add `carried_successor` to derive the
+stream-equivalent push on the acquire's session. Add independent vectors and
+property tests. Consumers apply the refusal and the head in one transition.
+Bare refusals and every other message keep their bytes.
+
+## 2026-11-22 [feature]
+
 Add the opt-in `snapshot_refresh_v1` subscription capability and the signed
 `config.snapshot.refresh` hint in the SSE event `config-snapshot-refresh.v1`.
 The hint binds the active boot and attempt, one requested scope, the digest of
