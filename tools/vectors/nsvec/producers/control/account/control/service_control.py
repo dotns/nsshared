@@ -61,7 +61,8 @@ def vectors():
         result = dict(**service, grant_id=ident(13), refresh_seq=None, consumer_seq=1, remaining_ms=20000,
                       result='ok', snapshot_revision=1, snapshot_digest=digest)
         acquire = message('lease.acquire', dict(consumer_seq=1, snapshot_revision=1, snapshot_digest=digest, services=[service]), network)
-        lease = message('lease.result', result, network)
+        incarnation = dict(runtime_id=ident(14), generation=2)
+        lease = message('lease.result', dict(**result, publisher_incarnation=incarnation), network)
         pair(f"lease-{network}", acquire, lease)
         pair(f"lease-retry-{network}", acquire, lease, request_nonce=30+network)
         emit(f'lease-null-reply-{network}', 'reply', envelope(cbor.encode(None), nonce=20+network), False,
@@ -73,6 +74,13 @@ def vectors():
             bad['body']['services'] = [] if count == 0 else [service, other]
             emit(f"lease-count-{network}-{count}", "request", envelope(cbor.encode_value(bad), False), False, message_valid='yes' if count == 2 else 'no')
         if network == 4:
+            old = message('lease.result', result, network)
+            pair('lease-missing-incarnation', acquire, old, False)
+            for name, changes in [('zero-runtime', dict(runtime_id=ident(0))),
+                                  ('zero-generation', dict(generation=0))]:
+                bad = message('lease.result',
+                              dict(**result, publisher_incarnation={**incarnation, **changes}), network)
+                pair('lease-incarnation-' + name, acquire, bad, False)
             wrong = copy.deepcopy(lease); wrong['network_id'] = ident(5)
             pair('wrong-network-reply', acquire, wrong, False)
             wrong = copy.deepcopy(lease); wrong['body']['consumer_seq'] = 2
@@ -92,11 +100,11 @@ def vectors():
                 wrong['body'][field] = value
                 pair('lease-mismatch-' + field, acquire, wrong, False)
         # Snapshot content carries its own schema and domain-separated digest.
-        snapshot = dict(schema=2, scope=[node, ident(3), ident(network)],
+        snapshot = dict(schema=3, scope=[node, ident(3), ident(network)],
                         snapshot_revision=1, resources=[], routes=[], listeners=[], grants=[], withdrawals=[])
         content = cbor.encode_value(snapshot)
         push = message('snapshot.push', dict(snapshot_revision=1,
-            snapshot_digest=hashlib.sha256(b'ns.service.snapshot.v2\0'+content).digest(), content=content), network)
+            snapshot_digest=hashlib.sha256(b'ns.service.snapshot.v3\0'+content).digest(), content=content), network)
         for kind, body in [('snapshot.push', push['body']), ('port.cancel', proposal), ('port.query', proposal)]:
             event = message(kind, body, network)
             raw = envelope(cbor.encode_value(event), nonce=15)
@@ -167,6 +175,9 @@ def vectors():
                 rep['runtime_generation'] = rep['runtime_id'] = None
                 pair(f"floor-unbound-{network}", req, rep)
                 pair(f"floor-unbound-error-{network}", req, err, False)
+        unavailable = message('error', dict(code='publisher-not-ready'), network, None)
+        pair(f'publisher-not-ready-{network}', acquire, unavailable)
+        pair(f'publisher-not-ready-for-ack-{network}', ack, unavailable, False)
         error = message('error', dict(code='stale-session'), network, None)
         pair(f"error-session-bound-{network}", acquire, error)
         error['session_seq'] = 3

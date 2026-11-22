@@ -1,6 +1,10 @@
 //! Strongly typed service-control messages. The raw CBOR value is private.
 
 use super::contract::{Digest, Id, Identity, ReportContent, ServiceRef};
+use super::snapshot::PublisherIncarnation;
+
+/// Signed acquire refusal for an authorized successor awaiting confirmation.
+pub const PUBLISHER_NOT_READY: &str = "publisher-not-ready";
 
 /// Every message kind in schema 1. Unknown kinds are rejected.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -250,6 +254,8 @@ pub struct LeaseResult {
     pub snapshot_revision: Option<u64>,
     /// Consumer snapshot digest, null for publisher.
     pub snapshot_digest: Option<Digest>,
+    /// Required for consumer success; omitted for publisher and failed results.
+    pub publisher_incarnation: Option<PublisherIncarnation>,
 }
 
 /// Port result with an optional durable pure-termination floor.

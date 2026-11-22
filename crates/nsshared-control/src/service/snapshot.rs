@@ -2,7 +2,7 @@
 
 use super::contract::{
     ContractError, Digest, Id, Identity, ListenerIntent, Protocols, ServiceRef, bytes,
-    domain_digest, exact_map, field, fixed, map, port, unsigned,
+    domain_digest, exact_map, field, fixed, map, port, text, unsigned,
 };
 use super::message::PortProposal;
 use nsshared_codec::cbor::value::{Value, decode_canonical, encode_canonical};
@@ -28,6 +28,67 @@ pub struct Resource {
     pub node6: [u8; 16],
 }
 
+/// Readiness of the authenticated publisher runtime named by a consumer route.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PublisherState {
+    /// The bound runtime has confirmed its publisher grant.
+    Ready,
+    /// The authorized successor is bound and awaiting confirmation. Forwarding is closed.
+    WaitingSuccessor,
+}
+
+impl PublisherState {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Ready => "ready",
+            Self::WaitingSuccessor => "waiting-successor",
+        }
+    }
+
+    fn from_value(value: &Value) -> Result<Self, ContractError> {
+        match text(value)? {
+            "ready" => Ok(Self::Ready),
+            "waiting-successor" => Ok(Self::WaitingSuccessor),
+            _ => Err(ContractError::UnsupportedField),
+        }
+    }
+}
+
+/// Exact publisher runtime within the enclosing Service scope, epoch and identity.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PublisherIncarnation {
+    /// Nonzero 16-byte runtime ID.
+    pub runtime_id: Id,
+    /// One-based runtime generation.
+    pub generation: u64,
+}
+
+impl PublisherIncarnation {
+    fn validate(self) -> Result<(), ContractError> {
+        if self.runtime_id == [0; 16] || self.generation == 0 {
+            return Err(ContractError::InvalidField);
+        }
+        Ok(())
+    }
+
+    pub(super) fn value(self) -> Value {
+        map(vec![
+            ("runtime_id", bytes(self.runtime_id)),
+            ("generation", Value::UInt(self.generation)),
+        ])
+    }
+
+    pub(super) fn from_value(value: &Value) -> Result<Self, ContractError> {
+        let fields = exact_map(value, &["runtime_id", "generation"])?;
+        let incarnation = Self {
+            runtime_id: fixed(field(fields, "runtime_id")?)?,
+            generation: unsigned(field(fields, "generation")?)?,
+        };
+        incarnation.validate()?;
+        Ok(incarnation)
+    }
+}
+
 /// One service route target; no publisher backend is exposed here.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Route {
@@ -39,6 +100,10 @@ pub struct Route {
     pub destination_node6: [u8; 16],
     /// Destination published port.
     pub port: u16,
+    /// Publisher readiness for this recipient's authorized route.
+    pub publisher_state: PublisherState,
+    /// The publisher runtime named by the readiness assertion.
+    pub publisher_incarnation: PublisherIncarnation,
 }
 
 /// One policy grant for a consumer and a service.
@@ -50,7 +115,13 @@ pub struct Grant {
     pub consumer_identity: Identity,
     /// Authorized protocol subset of the corresponding resource.
     pub allowed_protocols: Protocols,
-    /// Existing authorization compiler version.
+    /// NSD-issued continuity floor for this Service and consumer binding.
+    ///
+    /// In a signed snapshot, NSD must keep this version stable through a
+    /// same-authority publisher replacement and advance it on every custody
+    /// or authorization break. NSD must persist the advance across omissions
+    /// and regrants, including loss and restoration between projections.
+    /// Consumers must discard held openings for the binding when it advances.
     pub policy_version: u64,
     /// Digest of compiled service authorization.
     pub policy_digest: Digest,
@@ -97,8 +168,8 @@ pub struct Snapshot {
     pub withdrawals: Vec<Withdrawal>,
 }
 
-pub(super) const SNAPSHOT_SCHEMA: u64 = 2;
-pub(super) const SNAPSHOT_DOMAIN: &str = "ns.service.snapshot.v2";
+const SNAPSHOT_SCHEMA: u64 = 3;
+pub(super) const SNAPSHOT_DOMAIN: &str = "ns.service.snapshot.v3";
 
 pub(super) fn snapshot_fields(value: &Value) -> Result<&[(String, Value)], ContractError> {
     if let Value::Map(fields) = value
@@ -124,52 +195,18 @@ pub(super) fn snapshot_fields(value: &Value) -> Result<&[(String, Value)], Contr
     Ok(fields)
 }
 
-/// Additional capability declaring support for snapshot schema 2.
-pub const SNAPSHOT_V2_CAPABILITY: &str = "service_snapshot.v2";
-
-/// Recipient snapshot format selected for an authenticated service-control session.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum SnapshotWireVersion {
-    /// Legacy map without a schema field; every resource carries `vip: null`.
-    V1,
-    /// Schema 2 with publisher Node6 addresses and no resource VIP field.
-    V2,
-}
-
-impl SnapshotWireVersion {
-    const fn domain(self) -> &'static str {
-        match self {
-            Self::V1 => "ns.service.snapshot.v1",
-            Self::V2 => SNAPSHOT_DOMAIN,
-        }
-    }
-}
+/// Required capability alongside `service_control.v1` for Service sessions.
+pub const SNAPSHOT_V3_CAPABILITY: &str = "service_snapshot.v3";
 
 impl Snapshot {
-    /// Encodes a complete snapshot and returns its domain-separated digest.
+    /// Encodes a complete v3 snapshot and returns its domain-separated digest.
     ///
     /// # Errors
-    /// Returns an error for invalid fields, duplicate keys or nonpublisher backend exposure.
+    /// Returns an error for invalid fields, member order, or inconsistent authority.
     pub fn canonical(&self) -> Result<(Vec<u8>, Digest), ContractError> {
-        self.canonical_for(SnapshotWireVersion::V2)
-    }
-
-    /// Encodes a snapshot for the recipient's negotiated wire version.
-    ///
-    /// V1 reproduces the legacy NSD projection with null VIPs. Callers must bind
-    /// the selected version and resulting digest to the authenticated session,
-    /// including acknowledgement, readiness and historical snapshot checks.
-    ///
-    /// # Errors
-    /// Returns an error for invalid fields, member order or backend exposure.
-    pub fn canonical_for(
-        &self,
-        version: SnapshotWireVersion,
-    ) -> Result<(Vec<u8>, Digest), ContractError> {
-        self.validate_order()?;
-        let value = self.value(version)?;
-        let content = encode_canonical(&value)?;
-        let digest = domain_digest(version.domain(), &content);
+        self.validate()?;
+        let content = encode_canonical(&self.value()?)?;
+        let digest = domain_digest(SNAPSHOT_DOMAIN, &content);
         Ok((content, digest))
     }
 
@@ -224,12 +261,13 @@ impl Snapshot {
                 .map(Withdrawal::from_value)
                 .collect::<Result<_, _>>()?,
         };
-        snapshot.validate_order()?;
+        snapshot.validate()?;
         Ok(snapshot)
     }
 
-    fn value(&self, version: SnapshotWireVersion) -> Result<Value, ContractError> {
-        let mut fields = vec![
+    fn value(&self) -> Result<Value, ContractError> {
+        Ok(map(vec![
+            ("schema", Value::UInt(SNAPSHOT_SCHEMA)),
             (
                 "scope",
                 Value::Array(vec![
@@ -241,12 +279,7 @@ impl Snapshot {
             ("snapshot_revision", Value::UInt(self.snapshot_revision)),
             (
                 "resources",
-                Value::Array(
-                    self.resources
-                        .iter()
-                        .map(|item| item.value(version))
-                        .collect(),
-                ),
+                Value::Array(self.resources.iter().map(Resource::value).collect()),
             ),
             (
                 "routes",
@@ -269,14 +302,10 @@ impl Snapshot {
                 "withdrawals",
                 Value::Array(self.withdrawals.iter().map(Withdrawal::value).collect()),
             ),
-        ];
-        if version == SnapshotWireVersion::V2 {
-            fields.push(("schema", Value::UInt(SNAPSHOT_SCHEMA)));
-        }
-        Ok(map(fields))
+        ]))
     }
 
-    fn validate_order(&self) -> Result<(), ContractError> {
+    fn validate(&self) -> Result<(), ContractError> {
         if self.snapshot_revision == 0 {
             return Err(ContractError::InvalidField);
         }
@@ -295,6 +324,13 @@ impl Snapshot {
         strict_order(self.withdrawals.iter().map(|item| item.service_ref))?;
         for item in &self.resources {
             scoped(item.service_ref, self.nsd_id, self.network_id)?;
+            if self
+                .withdrawals
+                .binary_search_by_key(&item.service_ref, |entry| entry.service_ref)
+                .is_ok()
+            {
+                return Err(ContractError::DigestConflict);
+            }
             if item.listener_revision == 0
                 || item.port == 0
                 || (!item.protocols.tcp && !item.protocols.udp)
@@ -305,26 +341,40 @@ impl Snapshot {
         }
         for item in &self.routes {
             scoped(item.service_ref, self.nsd_id, self.network_id)?;
-            let resource = self
-                .resources
-                .iter()
-                .find(|resource| resource.service_ref == item.service_ref)
-                .ok_or(ContractError::InvalidField)?;
+            item.publisher_incarnation.validate()?;
+            let resource = self.resource(item.service_ref)?;
             if item.port != resource.port
                 || item.destination_identity != resource.publisher_identity
                 || item.destination_node6 != resource.node6
             {
                 return Err(ContractError::DigestConflict);
             }
+            if self
+                .grants
+                .binary_search_by_key(&(item.service_ref, self.target_identity), |grant| {
+                    (grant.service_ref, grant.consumer_identity)
+                })
+                .is_err()
+            {
+                return Err(ContractError::InvalidField);
+            }
         }
         for item in &self.grants {
             scoped(item.service_ref, self.nsd_id, self.network_id)?;
-            let resource = self
-                .resources
-                .iter()
-                .find(|resource| resource.service_ref == item.service_ref)
-                .ok_or(ContractError::InvalidField)?;
-            if item.policy_version == 0
+            let resource = self.resource(item.service_ref)?;
+            let paired = if item.consumer_identity == self.target_identity {
+                self.has_route(resource)
+            } else {
+                resource.publisher_identity == self.target_identity
+                    && self
+                        .listeners
+                        .binary_search_by_key(&item.service_ref, |listener| {
+                            listener.intent.service_ref
+                        })
+                        .is_ok()
+            };
+            if !paired
+                || item.policy_version == 0
                 || (!item.allowed_protocols.tcp && !item.allowed_protocols.udp)
                 || (item.allowed_protocols.tcp && !resource.protocols.tcp)
                 || (item.allowed_protocols.udp && !resource.protocols.udp)
@@ -338,11 +388,7 @@ impl Snapshot {
                 return Err(ContractError::DigestConflict);
             }
             let (_, intent_digest) = item.intent.canonical()?;
-            let resource = self
-                .resources
-                .iter()
-                .find(|resource| resource.service_ref == item.intent.service_ref)
-                .ok_or(ContractError::InvalidField)?;
+            let resource = self.resource(item.intent.service_ref)?;
             if resource.publisher_identity != item.intent.publisher_identity
                 || resource.listener_revision != item.intent.listener_revision
                 || resource.intent_digest != intent_digest
@@ -370,6 +416,23 @@ impl Snapshot {
             }
         }
         Ok(())
+    }
+
+    fn resource(&self, reference: ServiceRef) -> Result<&Resource, ContractError> {
+        let index = self
+            .resources
+            .binary_search_by_key(&reference, |resource| resource.service_ref)
+            .map_err(|_| ContractError::InvalidField)?;
+        Ok(&self.resources[index])
+    }
+
+    fn has_route(&self, resource: &Resource) -> bool {
+        self.routes
+            .binary_search_by_key(
+                &(resource.service_ref, resource.publisher_identity),
+                |route| (route.service_ref, route.destination_identity),
+            )
+            .is_ok()
     }
 }
 
@@ -425,8 +488,8 @@ fn nonzero(value: &Value) -> Result<u64, ContractError> {
 }
 
 impl Resource {
-    fn value(&self, version: SnapshotWireVersion) -> Value {
-        let mut fields = vec![
+    fn value(&self) -> Value {
+        map(vec![
             ("service_ref", self.service_ref.value()),
             ("service_label", Value::Text(self.service_label.clone())),
             ("publisher_identity", bytes(self.publisher_identity)),
@@ -435,11 +498,7 @@ impl Resource {
             ("port", Value::UInt(u64::from(self.port))),
             ("protocols", self.protocols.value()),
             ("node6", bytes(self.node6)),
-        ];
-        if version == SnapshotWireVersion::V1 {
-            fields.push(("vip", Value::Null));
-        }
-        map(fields)
+        ])
     }
 
     fn from_value(value: &Value) -> Result<Self, ContractError> {
@@ -476,6 +535,11 @@ impl Route {
             ("destination_identity", bytes(self.destination_identity)),
             ("destination_node6", bytes(self.destination_node6)),
             ("port", Value::UInt(u64::from(self.port))),
+            (
+                "publisher_state",
+                Value::Text(self.publisher_state.as_str().into()),
+            ),
+            ("publisher_incarnation", self.publisher_incarnation.value()),
         ])
     }
 
@@ -487,6 +551,8 @@ impl Route {
                 "destination_identity",
                 "destination_node6",
                 "port",
+                "publisher_state",
+                "publisher_incarnation",
             ],
         )?;
         Ok(Self {
@@ -494,6 +560,11 @@ impl Route {
             destination_identity: fixed(field(fields, "destination_identity")?)?,
             destination_node6: fixed(field(fields, "destination_node6")?)?,
             port: port(field(fields, "port")?)?,
+            publisher_state: PublisherState::from_value(field(fields, "publisher_state")?)?,
+            publisher_incarnation: PublisherIncarnation::from_value(field(
+                fields,
+                "publisher_incarnation",
+            )?)?,
         })
     }
 }

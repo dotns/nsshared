@@ -1,6 +1,7 @@
 //! Exact body schemas for every service-control message kind.
 
 use super::*;
+use crate::service::{PUBLISHER_NOT_READY, PublisherIncarnation};
 
 type Fields<'a> = &'a [(String, Value)];
 
@@ -209,21 +210,35 @@ pub(super) fn validate(envelope: &Envelope) -> Result<(), ContractError> {
             fields
         }
         "lease.result" => {
+            const FIELDS: [&str; 11] = [
+                "service_ref",
+                "listener_revision",
+                "intent_digest",
+                "grant_id",
+                "refresh_seq",
+                "consumer_seq",
+                "remaining_ms",
+                "result",
+                "snapshot_revision",
+                "snapshot_digest",
+                "publisher_incarnation",
+            ];
+            let Value::Map(fields) = &envelope.body else {
+                return Err(ContractError::InvalidField);
+            };
+            let result = text(field(fields, "result")?)?;
+            let consumer_success = result == "ok" && *field(fields, "consumer_seq")? != Value::Null;
             let fields = exact_map(
                 &envelope.body,
-                &[
-                    "service_ref",
-                    "listener_revision",
-                    "intent_digest",
-                    "grant_id",
-                    "refresh_seq",
-                    "consumer_seq",
-                    "remaining_ms",
-                    "result",
-                    "snapshot_revision",
-                    "snapshot_digest",
-                ],
+                if consumer_success {
+                    &FIELDS
+                } else {
+                    &FIELDS[..10]
+                },
             )?;
+            if consumer_success {
+                PublisherIncarnation::from_value(field(fields, "publisher_incarnation")?)?;
+            }
             service_ref(field(fields, "service_ref")?, envelope)?;
             nonzero(field(fields, "listener_revision")?)?;
             let _: Digest = fixed(field(fields, "intent_digest")?)?;
@@ -241,7 +256,6 @@ pub(super) fn validate(envelope: &Envelope) -> Result<(), ContractError> {
             if remaining > MAX_LEASE_MS {
                 return Err(ContractError::InvalidField);
             }
-            let result = text(field(fields, "result")?)?;
             if result != "ok" && !ERROR_CODES.contains(&result) {
                 return Err(ContractError::UnsupportedField);
             }
@@ -320,7 +334,10 @@ pub(super) fn validate(envelope: &Envelope) -> Result<(), ContractError> {
             let fields = exact_map(&envelope.body, &["code"])?;
             let code = text(field(fields, "code")?)?;
             if !ERROR_CODES.contains(&code)
-                && !matches!(code, "authority-unavailable" | "scope-mismatch")
+                && !matches!(
+                    code,
+                    "authority-unavailable" | "scope-mismatch" | PUBLISHER_NOT_READY
+                )
             {
                 return Err(ContractError::UnsupportedField);
             }
@@ -463,6 +480,5 @@ fn snapshot_fields<'a>(value: &'a Value, envelope: &Envelope) -> Result<Fields<'
     {
         return Err(ContractError::DigestConflict);
     }
-    snapshot_digest(value)?;
     Ok(fields)
 }

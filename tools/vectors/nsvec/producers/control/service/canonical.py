@@ -121,6 +121,7 @@ def document():
     error_bodies = [
         ("authority-unavailable", {"code": "authority-unavailable"}, True),
         ("scope-mismatch", {"code": "scope-mismatch"}, True),
+        ("publisher-not-ready", {"code": "publisher-not-ready"}, True),
         ("unknown-code", {"code": "unknown-refusal"}, False),
         ("wrong-code-type", {"code": 1}, False),
         ("missing-code", {}, False),
@@ -144,7 +145,70 @@ def document():
             "content": cbor.encode_value(legacy_snapshot),
         },
     }
+    publisher_incarnation = {"runtime_id": bytes([10]) * 16, "generation": 2}
+    consumer_route = {
+        **live_snapshot["routes"][0],
+        "publisher_state": "ready",
+        "publisher_incarnation": publisher_incarnation,
+    }
+    consumer_snapshot = {
+        **live_snapshot,
+        "schema": 3,
+        "scope": [bytes([7]) * 32, live_nsd, live_network],
+        "routes": [consumer_route],
+        "listeners": [],
+    }
+    waiting_snapshot = {
+        **consumer_snapshot,
+        "routes": [{**consumer_route, "publisher_state": "waiting-successor"}],
+    }
+    successor_snapshot = {
+        **consumer_snapshot,
+        "routes": [{
+            **consumer_route,
+            "publisher_incarnation": {"runtime_id": bytes([11]) * 16, "generation": 3},
+        }],
+    }
+    empty_snapshot = {**legacy_empty, "schema": 3}
+    publisher_result = {
+        "service_ref": live_ref,
+        "listener_revision": 1,
+        "intent_digest": live_digest,
+        "grant_id": bytes([11]) * 16,
+        "refresh_seq": 1,
+        "consumer_seq": None,
+        "remaining_ms": 28000,
+        "result": "ok",
+        "snapshot_revision": None,
+        "snapshot_digest": None,
+    }
+    consumer_result = {
+        **publisher_result,
+        "refresh_seq": None,
+        "consumer_seq": 1,
+        "snapshot_revision": 1,
+        "snapshot_digest": bytes.fromhex(service_digest("ns.service.snapshot.v3", consumer_snapshot)),
+        "publisher_incarnation": publisher_incarnation,
+    }
+    result_envelope = {**error_envelope, "kind": "lease.result", "session_seq": 1}
     return {
+        **{
+            f"snapshot_v3_{name}_{suffix}": encoded
+            for name, value in [
+                ("empty", empty_snapshot),
+                ("ready", consumer_snapshot),
+                ("waiting", waiting_snapshot),
+                ("successor", successor_snapshot),
+            ]
+            for suffix, encoded in [
+                ("cbor", cbor.encode_value(value).hex()),
+                ("sha256", service_digest("ns.service.snapshot.v3", value)),
+            ]
+        },
+        "consumer_result_cbor": cbor.encode_value({
+            **result_envelope, "subject_identity": bytes([7]) * 32, "body": consumer_result,
+        }).hex(),
+        "publisher_result_cbor": cbor.encode_value({**result_envelope, "body": publisher_result}).hex(),
         "error_messages": [
             {"name": name, "cbor": cbor.encode_value({**error_envelope, "body": body}).hex(), "accepted": accepted}
             for name, body, accepted in error_bodies
