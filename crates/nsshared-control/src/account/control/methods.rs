@@ -67,6 +67,10 @@ pub const MAX_PUBLICATION_FRAMED_BYTES: usize =
 pub const CONFIG_SNAPSHOT: &str = "config.snapshot";
 /// Existing confidential signed operation endpoint for snapshot polls.
 pub const CONFIG_SNAPSHOT_PATH: &str = CONTROL_ENVELOPE_PATH;
+/// Signed response operation of an opted-in Snapshot refresh hint.
+pub const CONFIG_SNAPSHOT_REFRESH: &str = "config.snapshot.refresh";
+/// Publication SSE event containing one signed Snapshot refresh hint carrier.
+pub const CONFIG_SNAPSHOT_REFRESH_EVENT: &str = "config-snapshot-refresh.v1";
 /// Machine-control token purpose.
 pub const MACHINE_AUTH_PURPOSE: &str = "control";
 /// Confidential signed operation endpoint.

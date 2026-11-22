@@ -12,6 +12,7 @@ It covers:
 - source bindings (`SourceBinding`, `SignedSourceBinding`), subscriber delivery
   context (`DeliveryContext`) and source-bound publications (`SourcePublication`);
 - the authenticated publication subscription (`config.stream`) and its stream framing;
+- the opted-in signed Snapshot refresh hint (`config.snapshot.refresh`);
 - the independent publication snapshot poll (`config.snapshot`).
 
 Signed publication events are the snapshot and events vocabulary of family 11
@@ -565,6 +566,55 @@ that event; never drop and continue. Runtime parsing is consumer work. The separ
 `service.control.v1` event keeps its own signed carrier and M6 encoding and limits
 ([control](control.md)).
 
+### Snapshot refresh hints
+
+A subscriber opts in by listing `snapshot_refresh_v1`
+(`publication::SNAPSHOT_REFRESH_CAPABILITY`) in its signed subscription
+capabilities. Without that declaration the producer sends no refresh event, and a
+subscriber that declares it tolerates a producer that never sends one. The
+capability, like every capability, grants nothing.
+
+A refresh is the SSE event `config-snapshot-refresh.v1`
+(`control::CONFIG_SNAPSHOT_REFRESH_EVENT`) whose single `data: ` line is canonical
+URL-safe unpadded Base64 of one complete signed control carrier
+(`control::BootstrapEnvelope`) in response direction with operation
+`config.snapshot.refresh` (`control::CONFIG_SNAPSHOT_REFRESH`). The carrier signer is
+the subscription issuer, its mandatory recipient is the subscriber and its nonce is
+nonzero. The payload (`publication::SnapshotRefresh`) is:
+
+`[1, boot_nonce, attempt_counter, served_realm, scope, source_binding_digest, sequence]`
+
+| Field | Rule |
+| --- | --- |
+| boot_nonce | Nonzero 16 bytes, the active subscription's restart identity |
+| attempt_counter | Positive u32, the active subscription attempt |
+| served_realm | Canonical RealmId text of one requested scope |
+| scope | Scope text of the same requested scope |
+| source_binding_digest | SHA-256 of the canonical `SignedSourceBinding` bytes currently accepted for that scope |
+| sequence | Positive u64, strictly increasing per admitted connection |
+
+The payload is at most 512 bytes (`publication::MAX_SNAPSHOT_REFRESH_BYTES`) and the
+event data at most 1,024 Base64 bytes (`publication::MAX_SNAPSHOT_REFRESH_EVENT_BYTES`);
+fixed arity, minimal CBOR and no trailing input apply.
+
+A refresh only instructs the subscriber to make the existing signed
+`config.snapshot` poll for its active subscription. It carries no collection,
+publication version, acceptance or application evidence, never replaces a
+publication or withdrawal and never changes source custody. The ordinary
+Snapshot response validation decides everything the poll returns.
+
+`publication::validate_snapshot_refresh_event` checks, in order, the event name and
+canonical Base64 data, the carrier (trust pins, direction, operation, recipient,
+clock and replay through `EnvelopeExpectation`), the issuer, the payload, the active
+boot nonce and attempt, membership of the realm and scope in the requested scopes of
+that issuer, and equality of the digest with the single matching current source
+binding. A sequence not above the last accepted one of the same boot and attempt is
+refused as `Stale`; a consumer may drop it. A reconnect starts a new sequence under
+its new boot or attempt only. `SnapshotRefresh::event_data` frames a producer-signed
+carrier. Refusals are typed by `publication::SnapshotRefreshError`: `Contract`,
+`Envelope`, `Source`, `Encoding`, `Signer`, `Recipient`, `Attempt`, `Scope`,
+`Binding` and `Stale`.
+
 ## Snapshot poll requests
 
 ### Operation and endpoint
@@ -672,6 +722,7 @@ at `nsshared_control::account::domains` and operation names and limits at
 | Source-bound publications and snapshots | `crates/nsshared-control/src/account/publication/source_publication.rs` |
 | Subscription requests | `crates/nsshared-control/src/account/publication/subscription.rs` |
 | Snapshot poll requests and responses | `crates/nsshared-control/src/account/publication/snapshot_request.rs` |
+| Snapshot refresh hints | `crates/nsshared-control/src/account/publication/snapshot_refresh.rs` |
 | Operation names, paths, stream bounds | `crates/nsshared-control/src/account/control/methods.rs` |
 | Signature domains | `crates/nsshared-control/src/account/domains.rs` |
 
@@ -689,6 +740,7 @@ at `nsshared_control::account::domains` and operation names and limits at
 | `account::publication::snapshot_request_plain` | Refusal of plain snapshot responses |
 | `account::publication::snapshot_request_unknown` | Unknown snapshot kinds preserving known updates |
 | `account::publication::snapshot_pending_boundaries` | Pending request byte boundaries |
+| `account::publication::snapshot_refresh` | Snapshot refresh payloads, signed events and producer framing |
 | `account::publication::source_selection` | Source authority, source-bound publications and route receipts |
 | `account::publication::source_snapshot` | Refusal of stream-owned snapshot entries |
 
@@ -706,6 +758,7 @@ evidence of the bytes defined here.
 | `crates/nsshared-control/tests/vectors/account/publication/subscription.vec` | Accepted empty and populated sets, exact bytes, capability and attempt boundaries, wrong recipient, duplicate and unsorted sets, oversized declarations, unknown fields and nonminimal bytes |
 | `crates/nsshared-control/tests/vectors/account/publication/snapshot-request.vec` | Snapshot poll requests, signing inputs and responses, including unknown snapshot extensions |
 | `crates/nsshared-control/tests/vectors/account/publication/snapshot-pending-boundaries.vec` | Pending requests at and over the encoded ceiling |
+| `crates/nsshared-control/tests/vectors/account/publication/snapshot-refresh.vec` | Refresh payload bounds and malformed fields; signed events with stale, duplicate and newer sequences, wrong event name, noncanonical Base64, oversized, unsigned, untrusted, wrongly signed, misaddressed, wrong-direction, wrong-operation, clock-skewed and zero-nonce carriers, wrong boot, old attempt, wrong realm or scope and wrong source binding |
 | `crates/nsshared-control/tests/vectors/account/publication/source-selection.vec` | Source authority, source-bound publications, explicit authentication source selection and immutable Node route receipts |
 
 Fixture field conventions in `envelope.vec`: the fixture signs labelled issuer and

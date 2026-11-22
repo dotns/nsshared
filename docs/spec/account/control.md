@@ -191,6 +191,7 @@ supported. Unknown operations are refused.
 | `SERVICE_CONTROL` | `service.control.v1` | this document |
 | `CONFIG_STREAM`, `CONFIG_STREAM_PATH` | `config.stream`, `/api/v1/config/stream` | [publication](publication.md#subscription-requests-and-stream-delivery) |
 | `CONFIG_SNAPSHOT`, `CONFIG_SNAPSHOT_PATH` | `config.snapshot`, alias of `/api/v1/control` | [publication](publication.md#snapshot-poll-requests) |
+| `CONFIG_SNAPSHOT_REFRESH`, `CONFIG_SNAPSHOT_REFRESH_EVENT` | `config.snapshot.refresh` signed hint in SSE event `config-snapshot-refresh.v1` | [publication](publication.md#snapshot-refresh-hints) |
 | `EDGE_AUTH_CONFIG_GET` | `edge.auth.config.get` | [edge](edge.md#confidential-authentication-configuration-exchange) |
 | `EDGE_MATERIAL_GET` | `edge.material.get` | [edge](edge.md#confidential-certificate-and-client-ca-material-exchange) |
 | `NODE_SUBNET_REPORT` | `node.subnet.report` | [subnet](subnet.md#provider-subnet-route-reports) |
