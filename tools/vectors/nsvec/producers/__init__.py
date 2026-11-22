@@ -35,6 +35,7 @@ from nsvec.producers.control.account import profile as control_account_profile
 from nsvec.producers.control.account.publication import delivery as control_account_publication_delivery
 from nsvec.producers.control.account.publication import envelope as control_account_publication_envelope
 from nsvec.producers.control.account.publication import snapshot_pending_boundaries as control_account_publication_snapshot_pending_boundaries
+from nsvec.producers.control.account.publication import snapshot_refresh as control_account_publication_snapshot_refresh
 from nsvec.producers.control.account.publication import snapshot_request as control_account_publication_snapshot_request
 from nsvec.producers.control.account.publication import source_selection as control_account_publication_source_selection
 from nsvec.producers.control.account.publication import subscription as control_account_publication_subscription
@@ -101,6 +102,7 @@ PRODUCERS = [
     control_account_publication_delivery,
     control_account_publication_envelope,
     control_account_publication_snapshot_pending_boundaries,
+    control_account_publication_snapshot_refresh,
     control_account_publication_snapshot_request,
     control_account_publication_source_selection,
     control_account_publication_subscription,
