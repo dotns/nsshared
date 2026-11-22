@@ -7,11 +7,12 @@ use nsshared_control::{
     service::BackendHost, service::ContractError, service::Declaration, service::Grant,
     service::LeaseAcquire, service::LeaseResult, service::ListenerIntent, service::Message,
     service::MessageBody, service::PortMode, service::PortProposal, service::PortResult,
-    service::Protocols, service::PublisherIncarnation, service::PublisherState,
-    service::ReadyProof, service::ReportAccepted, service::ReportBinding, service::ReportContent,
-    service::ReportReplace, service::Resource, service::Route, service::RuntimeBind,
-    service::RuntimeFloorResult, service::ServiceLeaseRef, service::ServiceRef, service::Snapshot,
-    service::SnapshotAck, service::SnapshotPush, service::Withdrawal,
+    service::Protocols, service::PublisherIncarnation, service::PublisherNotReady,
+    service::PublisherState, service::ReadyProof, service::ReportAccepted, service::ReportBinding,
+    service::ReportContent, service::ReportReplace, service::Resource, service::Route,
+    service::RuntimeBind, service::RuntimeFloorResult, service::ServiceLeaseRef,
+    service::ServiceRef, service::Snapshot, service::SnapshotAck, service::SnapshotPush,
+    service::Withdrawal,
 };
 
 fn reference(service: u8) -> ServiceRef {
@@ -122,6 +123,19 @@ fn snapshot() -> Snapshot {
             listener_revision: 1,
         }],
     }
+}
+
+/// A consumer head for the message subject with the route awaiting a successor.
+fn waiting_head() -> Snapshot {
+    let mut head = snapshot();
+    head.snapshot_revision = 2;
+    head.listeners.clear();
+    head.routes[0].publisher_state = PublisherState::WaitingSuccessor;
+    head.routes[0].publisher_incarnation = PublisherIncarnation {
+        runtime_id: [11; 16],
+        generation: 3,
+    };
+    head
 }
 
 fn message(body: MessageBody) -> Message {
@@ -249,6 +263,11 @@ fn cases() -> Vec<MessageBody> {
         MessageBody::PortQuery(proposal),
         MessageBody::PortQueryResult(port_result),
         MessageBody::ServiceRetryPort(reference(1)),
+        MessageBody::PublisherNotReady(PublisherNotReady {
+            successor: SnapshotPush {
+                snapshot: waiting_head(),
+            },
+        }),
     ];
     bodies.extend(
         [
@@ -385,6 +404,22 @@ fn missing_fields_zero_counters_and_cross_scope_are_rejected() {
     for body in cases() {
         let message = message(body);
         let mut value = decode_canonical(&message.encode().unwrap()).unwrap();
+        if let MessageBody::PublisherNotReady(_) = message.body {
+            // The successor is optional: without it the refusal is the bare error.
+            if let Value::Map(ref mut envelope) = value
+                && let Some((_, Value::Map(body))) =
+                    envelope.iter_mut().find(|(key, _)| key == "body")
+            {
+                body.retain(|(key, _)| key != "successor");
+            }
+            assert_eq!(
+                Message::decode(&encode_canonical(&value).unwrap())
+                    .unwrap()
+                    .body,
+                MessageBody::Error("publisher-not-ready".into())
+            );
+            continue;
+        }
         if let Value::Map(ref mut envelope) = value {
             let (_, Value::Map(body)) = envelope.iter_mut().find(|(key, _)| key == "body").unwrap()
             else {
@@ -1060,4 +1095,44 @@ fn named<'a>(value: &'a mut Value, name: &str) -> &'a mut Value {
         unreachable!()
     };
     &mut fields.iter_mut().find(|(key, _)| key == name).unwrap().1
+}
+
+#[test]
+fn carried_successor_is_a_publisher_not_ready_error_only() {
+    let refusal = message(MessageBody::PublisherNotReady(PublisherNotReady {
+        successor: SnapshotPush {
+            snapshot: waiting_head(),
+        },
+    }));
+    assert_eq!(
+        refusal.body.kind(),
+        nsshared_control::service::MessageKind::Error
+    );
+    let bytes = refusal.encode().unwrap();
+    assert_eq!(Message::decode(&bytes).unwrap(), refusal);
+    let bare = message(MessageBody::Error("publisher-not-ready".into()));
+    assert_eq!(
+        Message::decode(&bare.encode().unwrap()).unwrap().body,
+        MessageBody::Error("publisher-not-ready".into())
+    );
+
+    let mut value = decode_canonical(&bytes).unwrap();
+    let Value::Map(envelope) = &mut value else {
+        unreachable!()
+    };
+    let (_, Value::Map(body)) = envelope.iter_mut().find(|(key, _)| key == "body").unwrap() else {
+        unreachable!()
+    };
+    let (_, code) = body.iter_mut().find(|(key, _)| key == "code").unwrap();
+    *code = Value::Text("stale-snapshot".into());
+    assert!(Message::decode(&encode_canonical(&value).unwrap()).is_err());
+
+    // The carried head is scoped to the refused subject and Network.
+    let mut foreign = waiting_head();
+    foreign.target_identity = [12; 32];
+    foreign.grants[0].consumer_identity = [12; 32];
+    let foreign = message(MessageBody::PublisherNotReady(PublisherNotReady {
+        successor: SnapshotPush { snapshot: foreign },
+    }));
+    assert_eq!(foreign.encode(), Err(ContractError::DigestConflict));
 }

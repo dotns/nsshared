@@ -124,22 +124,7 @@ pub(super) fn validate(envelope: &Envelope) -> Result<(), ContractError> {
             }
             fields
         }
-        "snapshot.push" => {
-            let fields = exact_map(
-                &envelope.body,
-                &["snapshot_revision", "snapshot_digest", "content"],
-            )?;
-            let revision = nonzero(field(fields, "snapshot_revision")?)?;
-            let digest: Digest = fixed(field(fields, "snapshot_digest")?)?;
-            let content = decode_canonical(byte_string(field(fields, "content")?)?)?;
-            let snapshot_fields = snapshot_fields(&content, envelope)?;
-            if unsigned(field(snapshot_fields, "snapshot_revision")?)? != revision
-                || snapshot_digest(&content)? != digest
-            {
-                return Err(ContractError::DigestConflict);
-            }
-            fields
-        }
+        "snapshot.push" => snapshot_push(&envelope.body, envelope)?,
         "snapshot.ack" => {
             let fields = exact_map(
                 &envelope.body,
@@ -331,7 +316,19 @@ pub(super) fn validate(envelope: &Envelope) -> Result<(), ContractError> {
             fields
         }
         "error" => {
-            let fields = exact_map(&envelope.body, &["code"])?;
+            let Value::Map(fields) = &envelope.body else {
+                return Err(ContractError::InvalidField);
+            };
+            let fields = if fields.iter().any(|(name, _)| name == "successor") {
+                let fields = exact_map(&envelope.body, &["code", "successor"])?;
+                if text(field(fields, "code")?)? != PUBLISHER_NOT_READY {
+                    return Err(ContractError::InvalidField);
+                }
+                snapshot_push(field(fields, "successor")?, envelope)?;
+                fields
+            } else {
+                exact_map(&envelope.body, &["code"])?
+            };
             let code = text(field(fields, "code")?)?;
             if !ERROR_CODES.contains(&code)
                 && !matches!(
@@ -466,6 +463,21 @@ fn validate_bindings(value: &Value, envelope: &Envelope) -> Result<(), ContractE
         }
     }
     Ok(())
+}
+
+/// The exact `snapshot.push` body, also carried by a `publisher-not-ready` refusal.
+fn snapshot_push<'a>(value: &'a Value, envelope: &Envelope) -> Result<Fields<'a>, ContractError> {
+    let fields = exact_map(value, &["snapshot_revision", "snapshot_digest", "content"])?;
+    let revision = nonzero(field(fields, "snapshot_revision")?)?;
+    let digest: Digest = fixed(field(fields, "snapshot_digest")?)?;
+    let content = decode_canonical(byte_string(field(fields, "content")?)?)?;
+    let snapshot_fields = snapshot_fields(&content, envelope)?;
+    if unsigned(field(snapshot_fields, "snapshot_revision")?)? != revision
+        || snapshot_digest(&content)? != digest
+    {
+        return Err(ContractError::DigestConflict);
+    }
+    Ok(fields)
 }
 
 fn snapshot_fields<'a>(value: &'a Value, envelope: &Envelope) -> Result<Fields<'a>, ContractError> {

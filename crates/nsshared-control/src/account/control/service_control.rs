@@ -4,7 +4,9 @@ use crate::{
     account::AccountError, account::control::BootstrapEnvelope, account::control::BootstrapError,
     account::control::EnvelopeDirection, account::control::EnvelopeExpectation,
     account::control::MAX_CONTROL_BODY, account::control::SERVICE_CONTROL, service::ContractError,
-    service::Id, service::Message, service::MessageBody, service::PUBLISHER_NOT_READY,
+    service::Id, service::LeaseAcquire, service::Message, service::MessageBody,
+    service::PUBLISHER_NOT_READY, service::PublisherState, service::Snapshot,
+    service::SnapshotPush,
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use nsshared_codec::{cbor::CborReader, cbor::CborWriter};
@@ -232,9 +234,19 @@ pub fn validate_unary_reply(
     if !bootstrap {
         require(request.authority_epoch == reply.authority_epoch)?;
     }
-    if let MessageBody::Error(code) = &reply.body {
+    let refusal = match &reply.body {
+        MessageBody::Error(code) => Some(
+            code != PUBLISHER_NOT_READY || matches!(&request.body, MessageBody::LeaseAcquire(_)),
+        ),
+        MessageBody::PublisherNotReady(body) => Some(matches!(
+            &request.body,
+            MessageBody::LeaseAcquire(acquire) if continues(acquire, &body.successor.snapshot)
+        )),
+        _ => None,
+    };
+    if let Some(legal) = refusal {
         require(
-            (code != PUBLISHER_NOT_READY || matches!(&request.body, MessageBody::LeaseAcquire(_)))
+            legal
                 && request.runtime_generation.is_some()
                 && request.runtime_id.is_some()
                 && reply.authority_epoch.is_some_and(|epoch| epoch > 0)
@@ -250,6 +262,71 @@ pub fn validate_unary_reply(
     }
     Ok(UnaryReply::Message(reply))
 }
+/// A carried head names a waiting successor for the refused Service at a
+/// revision strictly newer than the acquire's applied snapshot proof.
+fn continues(acquire: &LeaseAcquire, successor: &Snapshot) -> bool {
+    successor.snapshot_revision > acquire.snapshot_revision
+        && acquire.services.first().is_some_and(|service| {
+            successor.routes.iter().any(|route| {
+                route.service_ref == service.service_ref
+                    && route.publisher_state == PublisherState::WaitingSuccessor
+            })
+        })
+}
+
+/// Derives the successor push carried by a `publisher-not-ready` refusal.
+///
+/// `reply` must come from [`validate_unary_reply`] for `pending`. The result is
+/// the `SnapshotPush` message on the acquire's exact context and session, as
+/// the accepted stream would deliver it, and is checked against the stream
+/// binding as [`validate_stream_event`] checks a stream event. Other replies
+/// yield `None`. The caller applies the push through its stream snapshot gates
+/// together with the refusal; see the Service contract for the ordering rules.
+/// # Errors
+/// Refuses a carried head that does not continue the pending acquire or whose
+/// context is not the accepted stream.
+pub fn carried_successor(
+    pending: &PendingRequest,
+    reply: &UnaryReply,
+    stream: &StreamExpectation<'_>,
+) -> Result<Option<Message>, ServiceControlError> {
+    let UnaryReply::Failure(reply) = reply else {
+        return Ok(None);
+    };
+    let MessageBody::PublisherNotReady(refusal) = &reply.body else {
+        return Ok(None);
+    };
+    let request = &pending.message;
+    require(
+        same_context(request, reply)
+            && matches!(
+                &request.body,
+                MessageBody::LeaseAcquire(acquire) if continues(acquire, &refusal.successor.snapshot)
+            )
+            && pending.authority == stream.authority,
+    )?;
+    let push = Message {
+        body: MessageBody::SnapshotPush(SnapshotPush {
+            snapshot: refusal.successor.snapshot.clone(),
+        }),
+        ..request.clone()
+    };
+    require(current_stream(&push, stream))?;
+    Ok(Some(push))
+}
+
+fn current_stream(message: &Message, stream: &StreamExpectation<'_>) -> bool {
+    let binding = stream.binding;
+    binding.validate().is_ok()
+        && message.nsd_id == binding.nsd_id
+        && message.network_id == binding.network_id
+        && message.subject_identity == *stream.subject.as_bytes()
+        && message.runtime_generation == Some(binding.runtime_generation)
+        && message.runtime_id == Some(binding.runtime_id)
+        && message.authority_epoch == Some(binding.authority_epoch)
+        && message.session_seq == Some(binding.session_seq)
+}
+
 fn validate_pair(request: &Message, reply: &Message) -> Result<(), ServiceControlError> {
     require(match (&request.body, &reply.body) {
         (MessageBody::RuntimeFloor, MessageBody::RuntimeFloorResult(body)) => {
@@ -326,17 +403,7 @@ pub fn validate_stream_event(
         message.body,
         MessageBody::SnapshotPush(_) | MessageBody::PortCancel(_) | MessageBody::PortQuery(_)
     ))?;
-    let binding = stream.binding;
-    require(
-        binding.validate().is_ok()
-            && message.nsd_id == binding.nsd_id
-            && message.network_id == binding.network_id
-            && message.subject_identity == *stream.subject.as_bytes()
-            && message.runtime_generation == Some(binding.runtime_generation)
-            && message.runtime_id == Some(binding.runtime_id)
-            && message.authority_epoch == Some(binding.authority_epoch)
-            && message.session_seq == Some(binding.session_seq),
-    )?;
+    require(current_stream(&message, stream))?;
     Ok(message)
 }
 

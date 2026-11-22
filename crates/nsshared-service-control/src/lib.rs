@@ -22,8 +22,9 @@ pub mod contract {
 pub mod message {
     pub use nsshared_control::service::{
         LeaseAcquire, LeaseResult, Message, MessageBody, MessageKind, PUBLISHER_NOT_READY,
-        PortProposal, PortResult, ReadyProof, ReportAccepted, ReportBinding, ReportReplace,
-        RuntimeBind, RuntimeFloorResult, ServiceLeaseRef, SnapshotAck, SnapshotPush,
+        PortProposal, PortResult, PublisherNotReady, ReadyProof, ReportAccepted, ReportBinding,
+        ReportReplace, RuntimeBind, RuntimeFloorResult, SUCCESSOR_HEAD_CAPABILITY, ServiceLeaseRef,
+        SnapshotAck, SnapshotPush,
     };
 }
 

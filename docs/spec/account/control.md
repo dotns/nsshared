@@ -1323,6 +1323,65 @@ fabricated. `publisher-not-ready` is a signed failure for LeaseAcquire only.
 It is bound to the pending proof by the request ID and outer nonce. A typed
 negative lease result carries no publisher incarnation.
 
+### Carried successor head
+
+A `publisher-not-ready` reply to LeaseAcquire may carry the consumer's
+successor head, so the refusal and the waiting state arrive in one signed
+reply. The Error body is then exactly `{code: "publisher-not-ready",
+successor}`, decoded as `MessageBody::PublisherNotReady`. `successor` is the
+exact `snapshot.push` body `{snapshot_revision, snapshot_digest, content}` of
+one complete schema 3 consumer snapshot, with the same content, digest and
+scope checks as a stream SnapshotPush. No other Error code, reply kind or
+request may carry it. A null or malformed `successor` is refused; an absent one
+is the bare refusal.
+
+- Negotiation: NSD includes a successor only for a Service session whose bound
+  runtime holds the authenticated `service_successor_head.v1` capability
+  (`SUCCESSOR_HEAD_CAPABILITY`) alongside `service_control.v1` and
+  `service_snapshot.v3`. Older decoders refuse the field, so a runtime without
+  the capability receives the bare refusal. The capability changes no other
+  message.
+- Signature: the Response envelope signature covers the whole payload,
+  including the carried head. There is no second envelope, nonce or clock. The
+  reply carries the refusal's normal correlation: request ID, outer nonce,
+  NSD/Network, subject, runtime pair and epoch, and no session.
+- Correlation (`validate_unary_reply`): the snapshot scope is the reply's
+  subject, NSD and Network. Its revision is strictly greater than the
+  LeaseAcquire `snapshot_revision`, the predecessor proof. Its route for the
+  requested ServiceRef has `publisher_state` `waiting-successor`. A reply that
+  breaks any of these rules is refused as a whole and never treated as a bare
+  refusal.
+- Stream equivalence (`carried_successor`): from the validated reply and its
+  pending request, the consumer derives the SnapshotPush message on the
+  acquire's exact context, including its `request_id` and `session_seq`. The
+  derived message must match the accepted stream binding and NSD signer
+  exactly as `validate_stream_event` requires, so a head for a superseded
+  session is refused.
+
+NSD producer obligations: the carried snapshot is the consumer's current
+committed head, read in the same transaction as the refusal. It is the head
+the stream delivers for that revision, with the same revision, digest and
+content. The reply therefore grants no visibility that the recipient's stream
+would not.
+
+Consumer obligations: verify the reply with `validate_unary_reply`, derive
+the push with `carried_successor`, and then compare it with the current
+applied head, as for a stream head.
+
+- Older than the applied head: the head is ignored and the refusal still
+  applies.
+- Equal revision: the digest must match the applied head, and the head adds
+  nothing.
+- Newer: the consumer applies it through the normal SnapshotPush gates and
+  ACK.
+
+The consumer applies the refusal and an admitted head in one state
+transition. It fences the refused lease and its forwarding permits, then
+installs the waiting route and its grant floor before it evaluates another
+opening. Its incarnation must differ from that of the refused proof's ready
+route. As on the stream, a waiting route only holds openings; forwarding still
+needs a Ready head, its ACK and a successful lease for that incarnation.
+
 ### Subscription binding
 
 `PublicationSubscriptionRequest` ([publication](publication.md#request-tuple)) is exactly
@@ -1411,7 +1470,7 @@ Code, in `crates/nsshared-control/src/account/control/` with public items at
 | `signed_request.rs` | `SignedAccountRequest`, `SignedUrlScope` |
 | `route_command.rs` | `RouteCommand`, `RouteAction`, `RouteReceipt`, `RouteOutcome`, `RouteResponse`, `CommittedSelection`, `RouteDecision`, `decide_route_command`, `RouteError` |
 | `node_l3_status.rs` | `NodeL3StatusRequest`, `NodeL3StatusKey`, `NodeL3Status`, `NodeL3StatusContext`, `NodeL3StatusResponse`, `node_l3_event_digest` |
-| `service_control.rs` | `ServiceControlBinding`, `PendingRequest`, `UnaryReply`, `StreamExpectation`, `validate_unary_request`, `validate_unary_reply`, `validate_stream_event`, `validate_reverse_result`, `ServiceControlError` |
+| `service_control.rs` | `ServiceControlBinding`, `PendingRequest`, `UnaryReply`, `StreamExpectation`, `validate_unary_request`, `validate_unary_reply`, `carried_successor`, `validate_stream_event`, `validate_reverse_result`, `ServiceControlError` |
 
 Signature domains are at `nsshared_control::account::domains`
 (`ACCOUNT_REQUEST_DOMAIN`, `ACCOUNT_RESPONSE_DOMAIN`, `SOURCE_BINDING_DOMAIN`).
@@ -1437,7 +1496,7 @@ without using Rust output as producer input.
 | `account::publication::source_selection` | `crates/nsshared-control/tests/vectors/account/publication/source-selection.vec` | Route command fence (`source_selection_fence`), pending registration, Equal and nodes/egress authentication in one Network including swapped-scope and swapped-realm refusal, exact clear target and source request namespace |
 | `account::control::node_l3_route_admission` | `crates/nsshared-control/tests/vectors/account/control/node-l3-route-admission.vec` | Mapped selection versus direct host permission |
 | `account::control::node_l3_status` | `crates/nsshared-control/tests/vectors/account/control/node-l3-status.vec` | Signed event digest bytes, canonical reports, exact receipts, replaced-source and same-version/different-event fencing, rejection, authenticated FetchFailed denial and complete-empty removal |
-| `account::control::service_control` | `crates/nsshared-control/tests/vectors/account/control/service-control.vec` | Exact bytes for two Networks (`contribution_network_sessions`), receipts, failures and bootstrap results, singleton leases, reverse operations, encoding, bounds, cross-Network and stale-session refusals |
+| `account::control::service_control` | `crates/nsshared-control/tests/vectors/account/control/service-control.vec` | Exact bytes for two Networks (`contribution_network_sessions`), receipts, failures and bootstrap results, singleton leases, carried successor heads, reverse operations, encoding, bounds, cross-Network and stale-session refusals |
 
 The route command fence sequence uses a labelled authority with the same full
 source I, K and derived addresses across sources A and B: register a pending
