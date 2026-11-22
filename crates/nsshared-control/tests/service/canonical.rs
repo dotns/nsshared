@@ -6,8 +6,8 @@ use nsshared_codec::{
 };
 use nsshared_control::{
     service::BackendHost, service::Declaration, service::ListenerIntent, service::Message,
-    service::MessageBody, service::PortMode, service::Protocols, service::ReportContent,
-    service::ServiceRef, service::snapshot_digest,
+    service::MessageBody, service::PortMode, service::Protocols, service::PublisherIncarnation,
+    service::PublisherState, service::ReportContent, service::ServiceRef, service::snapshot_digest,
 };
 use nsshared_testkit::hex::encode as hex;
 use serde_json::Value as Json;
@@ -163,10 +163,29 @@ fn rejects_noncanonical_and_unknown_fields() {
             "{name}"
         );
         if let Ok(message) = decoded {
-            assert_eq!(message.body, MessageBody::Error(name.into()));
+            if let MessageBody::PublisherNotReady(refusal) = &message.body {
+                assert_eq!(name, "publisher-not-ready-successor");
+                let successor = &refusal.successor.snapshot;
+                assert_eq!(successor.snapshot_revision, 2);
+                assert_eq!(successor.target_identity, [7; 32]);
+                assert_eq!(
+                    successor.routes[0].publisher_state,
+                    PublisherState::WaitingSuccessor
+                );
+                assert_eq!(
+                    successor.routes[0].publisher_incarnation,
+                    PublisherIncarnation {
+                        runtime_id: [11; 16],
+                        generation: 3,
+                    }
+                );
+                assert_eq!(message.subject_identity, [7; 32]);
+            } else {
+                assert_eq!(message.body, MessageBody::Error(name.into()));
+                assert_eq!(message.subject_identity, [3; 32]);
+            }
             assert_eq!(message.nsd_id, [1; 16]);
             assert_eq!(message.network_id, [2; 16]);
-            assert_eq!(message.subject_identity, [3; 32]);
             assert_eq!(message.runtime_generation, Some(1));
             assert_eq!(message.runtime_id, Some([8; 16]));
             assert_eq!(message.authority_epoch, Some(1));

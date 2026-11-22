@@ -65,6 +65,17 @@ and `lease.refresh` retain their body shapes. The signed
 successor awaiting confirmation and calls for snapshot refresh. Only a
 verified waiting snapshot authorizes holding an opening.
 
+With the `service_successor_head.v1` capability (`SUCCESSOR_HEAD_CAPABILITY`)
+the refusal may carry that waiting snapshot as `{code: "publisher-not-ready",
+successor}` (`MessageBody::PublisherNotReady`). `successor` is the exact
+`snapshot.push` body of the refused subject's complete current head, as
+committed by the refusal's transaction. Its revision is newer than the acquire's snapshot
+proof, and its route for the requested Service is `waiting-successor`. The
+reply envelope signature covers it. The consumer fences the refused lease and
+admits the head through its stream snapshot gates in one transition, so it
+holds the next opening rather than refusing it. The account carrier
+specification defines the correlation and ordering rules.
+
 The cutover requires coordinated deployment. NSD verifies historical digest and
 scope using the stored schema, then regenerates live heads and outbox entries
 from current authority at strictly higher revisions. Historical routes lack a
