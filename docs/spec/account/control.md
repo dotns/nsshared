@@ -1425,8 +1425,11 @@ admission. Requests that advertise the ceiling can accept a short or long
 success without first receiving a heartbeat receipt.
 
 For a successful lease with an issued lifetime over 30 seconds, consumer and
-publisher renew at `anchor + min(remaining / 2, 30 s)`, with ±10% jitter on the
-delay. Use the retained original request anchor and the issued `remaining_ms`.
+publisher compute `base_delay = min(remaining / 2, 30 s)` and subtract jitter
+between 0% and 10% of `base_delay`. Schedule renewal at
+`anchor + base_delay - jitter`, using the retained original request anchor
+and the issued `remaining_ms`. The delay is at most 30 seconds, with a range
+of 27–30 seconds when `base_delay` reaches the cap.
 A successful lease of 30 seconds or less keeps the existing renewal cadence,
 with caps of 10 seconds for Node consumers and 5 seconds for Node publishers and
 gateways. Renewal scheduling leaves the lease deadline unchanged.
