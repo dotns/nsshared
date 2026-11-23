@@ -4,7 +4,10 @@ Prepare 0.25.0 with `machine.registration_receipt.v2` on the signed control
 carrier. Preserve the original recovery attachment, registration condition,
 Account context and authority observation. Advertise the shared route through
 signed information and define normalized Account equivalence for staged
-gateway operations. Add independently signed exchange vectors.
+gateway operations. The signed outcome preserves the registered kind and
+public machine locator. Current conditions require authenticated, fresh
+evidence, and lost-response validation uses retained predecessor custody and
+transition floors. Add independently signed exchange vectors.
 
 ## 2026-11-23 [feature]
 

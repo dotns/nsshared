@@ -4,20 +4,19 @@ use nsshared_control::account::{
     control::{
         BootstrapEnvelope, EnvelopeDirection, EnvelopeExpectation, EnvelopePins, INFO_GET,
         InformationResponse, MACHINE_REGISTRATION_RECEIPT_V2, RegistrationAcceptance,
-        RegistrationReceiptAccountIdentity, RegistrationReceiptRequest,
-        RegistrationReceiptResponse, RegistrationRecoveryExpectation, RegistrationRequest,
+        RegistrationCondition, RegistrationReceiptAcceptance, RegistrationReceiptAccountIdentity,
+        RegistrationReceiptExpectation, RegistrationReceiptKind, RegistrationReceiptRequest,
+        RegistrationReceiptResponse, RegistrationRequest,
     },
-    node::{EnrollmentDecision, RebindAuthorization},
+    node::EnrollmentDecision,
 };
 use nsshared_testkit::fixture::identity_hex;
 
 #[test]
 fn signed_historical_registration_receipt_vectors() {
     let vectors = nsshared_testkit::vectors!("account/control/registration-receipt");
-    let issuer = BootstrapEnvelope::decode(&vectors[0].hex("response"))
-        .unwrap()
-        .signer;
-    let mut fresh = None;
+    let issuer = identity_hex("8139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b394");
+    let mut fresh: Option<(RegistrationReceiptResponse, RegistrationCondition, [u8; 16])> = None;
     for vector in vectors.iter().filter(|v| v.get("kind") == "exchange") {
         let name = vector.name();
         let result = vector.get("result");
@@ -25,7 +24,6 @@ fn signed_historical_registration_receipt_vectors() {
         let request = BootstrapEnvelope::decode(&vector.hex("request")).unwrap();
         let response = BootstrapEnvelope::decode(&vector.hex("response")).unwrap();
         let original = RegistrationRequest::decode(&vector.hex("registration")).unwrap();
-        let retained = RegistrationAcceptance::decode(&vector.hex("acceptance")).unwrap();
         let installation = original.enrollment.binding.identity;
         let request_pins =
             EnvelopePins::intersect(&[vector.get("installation_pin").into()], &[]).unwrap();
@@ -62,140 +60,155 @@ fn signed_historical_registration_receipt_vectors() {
             now_seconds,
             previous_acceptance_seconds: (name == "response-replay").then_some(now_seconds),
         };
-        let retained_source = &retained.source_binding.binding;
-        let retained = (!matches!(
-            name,
-            "lost-response" | "capability-update" | "identity-replacement"
-        ))
-        .then_some(&retained);
+        // A recovery vector supplies the staged request, operation and kind only.
+        let retained;
+        let acceptance = match vector.get("mode") {
+            "retained" => {
+                retained = RegistrationAcceptance::decode(&vector.hex("acceptance")).unwrap();
+                RegistrationReceiptAcceptance::Retained(&retained)
+            }
+            "initial" => RegistrationReceiptAcceptance::Recover { predecessor: None },
+            "transition" => RegistrationReceiptAcceptance::Recover {
+                predecessor: Some(&fresh.as_ref().unwrap().0.recovery.acceptance),
+            },
+            mode => panic!("unknown plan mode {mode}"),
+        };
+        let kind = match vector.get("expected_kind") {
+            "0" => RegistrationReceiptKind::Connector,
+            "1" => RegistrationReceiptKind::Gateway,
+            kind => panic!("unknown kind {kind}"),
+        };
+        let machine_id = vector.get("expected_id");
         let receipt = RegistrationReceiptResponse::from_envelope(
             &response,
             &response_expected,
             &request,
-            &original,
-            retained,
+            &RegistrationReceiptExpectation {
+                operation: vector.hex("operation").try_into().unwrap(),
+                original: &original,
+                kind,
+                machine_id: (machine_id != "-").then_some(machine_id),
+                acceptance,
+            },
         );
         if result == "response-refused" {
             assert!(receipt.is_err(), "{name}");
             continue;
         }
         let receipt = receipt.unwrap_or_else(|error| panic!("{name}: {error}"));
-        assert_eq!(receipt.canonical().unwrap(), response.payload, "{name}");
-        assert_eq!(receipt.recovery.query, read.query, "{name}");
-        assert_eq!(
-            receipt.recovery.acceptance.canonical().unwrap(),
-            vector.hex("acceptance"),
-            "{name}"
-        );
-        assert_eq!(receipt.consumed_at, 500);
-        assert_eq!(receipt.account.owner_user_id, [6; 16]);
-        assert_eq!(
-            receipt.current_condition(now_seconds).is_some(),
-            result == "current",
-            "{name}"
-        );
+        let history = receipt.history();
+        let decoded = RegistrationReceiptResponse::decode(&response.payload).unwrap();
+        assert_eq!(&decoded, history, "{name}");
+        assert_eq!(decoded.canonical().unwrap(), response.payload, "{name}");
+        assert_eq!(history.recovery.query, read.query, "{name}");
+        if vector.get("mode") == "retained" {
+            assert_eq!(
+                history.recovery.acceptance.canonical().unwrap(),
+                vector.hex("acceptance")
+            );
+        }
+        assert_eq!(history.observation.consumed_at, 500);
+        assert_eq!(history.account.owner_user_id, [6; 16]);
+        assert_eq!(history.kind, kind, "{name}");
+        let current = receipt.current_condition(now_seconds);
+        assert_eq!(current.is_some(), result == "current", "{name}");
         assert!(
             receipt
-                .current_condition(receipt.recovery_expires_at)
+                .current_condition(history.observation.recovery_expires_at)
                 .is_none(),
             "{name}"
         );
-        let committed =
-            fresh
-                .as_ref()
-                .and_then(|(before, _): &(RegistrationReceiptResponse, _)| {
-                    matches!(name, "capability-update" | "identity-replacement")
-                        .then_some(&before.recovery.acceptance.enrollment.binding)
-                });
-        assert_eq!(
-            receipt
-                .recovery
-                .validate(&RegistrationRecoveryExpectation {
-                    query: &read.query,
-                    request: &original,
-                    committed,
-                    rebind: RebindAuthorization::Denied,
-                    source: retained_source,
-                    epoch_floor: 2,
-                    generation_floor: 3,
-                })
-                .unwrap(),
-            receipt.recovery.acceptance.decision,
-            "{name}",
-        );
         if name == "fresh" {
+            let signed_at = response.unix_seconds;
+            assert!(signed_at + 61 < history.observation.recovery_expires_at);
+            assert!(receipt.current_condition(signed_at + 60).is_some());
+            assert!(receipt.current_condition(signed_at + 61).is_none());
+            assert_eq!(history.machine_id, "g-original");
             assert_eq!(
-                receipt.recovery.acceptance.decision,
+                history.recovery.acceptance.decision,
                 EnrollmentDecision::Initial
             );
             assert_eq!(
-                receipt.account.identity,
+                history.account.identity,
                 RegistrationReceiptAccountIdentity::Directory { identity: [7; 16] }
             );
-            fresh = Some((receipt, request.nonce));
+            fresh = Some((history.clone(), current.unwrap().clone(), request.nonce));
             continue;
         }
-        let (before, first_nonce) = fresh.as_ref().unwrap();
+        let (before, old_condition, first_nonce) = fresh.as_ref().unwrap();
         match name {
             "retained" | "lost-response" | "revoked" => {
                 assert_ne!(&request.nonce, first_nonce);
-                assert_eq!(receipt.recovery, before.recovery);
-                assert_eq!(receipt.condition, before.condition);
-                assert_eq!(receipt.account, before.account);
+                assert_eq!(history.recovery, before.recovery);
+                assert_eq!(history.account, before.account);
+                if result == "current" {
+                    assert_eq!(current, Some(old_condition));
+                }
             }
             "capability-update" => {
+                let condition = current.unwrap();
                 assert_eq!(
-                    receipt.recovery.acceptance.decision,
+                    history.recovery.acceptance.decision,
                     EnrollmentDecision::Equal
                 );
                 assert_eq!(
-                    receipt.recovery.acceptance.enrollment.binding,
+                    history.recovery.acceptance.enrollment.binding,
                     before.recovery.acceptance.enrollment.binding
                 );
                 assert_ne!(
-                    receipt.recovery.query.operation,
+                    history.recovery.query.operation,
                     before.recovery.query.operation
                 );
-                assert_eq!(receipt.condition.node_id, before.condition.node_id);
+                assert_eq!(condition.node_id, old_condition.node_id);
                 assert_eq!(
-                    receipt.condition.activation_generation,
-                    before.condition.activation_generation
+                    condition.activation_generation,
+                    old_condition.activation_generation
                 );
                 assert_ne!(
-                    receipt.condition.credential_incarnation,
-                    before.condition.credential_incarnation
+                    condition.credential_incarnation,
+                    old_condition.credential_incarnation
                 );
-                assert_eq!(receipt.account, before.account);
+                assert_eq!(history.account, before.account);
             }
             "identity-replacement" => {
+                let condition = current.unwrap();
+                let source = &history.recovery.acceptance.source_binding.binding;
+                let floor = &before.recovery.acceptance.source_binding.binding;
                 assert_eq!(
-                    receipt.recovery.acceptance.decision,
+                    history.recovery.acceptance.decision,
                     EnrollmentDecision::IdentityReplacement
                 );
                 assert_ne!(
-                    receipt.recovery.acceptance.enrollment.binding.identity,
+                    history.recovery.acceptance.enrollment.binding.identity,
                     before.recovery.acceptance.enrollment.binding.identity
                 );
                 assert_ne!(
-                    receipt.recovery.acceptance.enrollment.binding.wg_key,
+                    history.recovery.acceptance.enrollment.binding.wg_key,
                     before.recovery.acceptance.enrollment.binding.wg_key
                 );
                 assert_ne!(
-                    receipt.recovery.query.operation,
+                    history.recovery.query.operation,
                     before.recovery.query.operation
                 );
-                assert_ne!(receipt.condition, before.condition);
-                assert_eq!(receipt.account, before.account);
+                assert_ne!(condition.node_id, old_condition.node_id);
+                assert_ne!(
+                    condition.credential_incarnation,
+                    old_condition.credential_incarnation
+                );
+                assert_ne!(source.contribution, floor.contribution);
+                assert!(source.source_generation > floor.source_generation);
+                assert_eq!(history.machine_id, "g-successor");
+                assert_eq!(history.account, before.account);
             }
             "local-history" => {
                 assert_eq!(
-                    receipt.account.identity,
+                    history.account.identity,
                     RegistrationReceiptAccountIdentity::Local {
                         network: [3; 16],
                         user: [6; 16],
                     }
                 );
-                assert_ne!(receipt.account, before.account);
+                assert_ne!(history.account, before.account);
             }
             _ => {}
         }
