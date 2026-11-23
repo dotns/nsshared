@@ -1323,6 +1323,17 @@ fabricated. `publisher-not-ready` is a signed failure for LeaseAcquire only.
 It is bound to the pending proof by the request ID and outer nonce. A typed
 negative lease result carries no publisher incarnation.
 
+Only an authenticated fence in the renewal path ends a live consumer permit
+before its deadline. A local timeout or a signed `storage-unavailable` or
+`authority-unavailable` refusal supplies no fence for the existing permit.
+The consumer may continue using that permit while its binding is current
+and until its original deadline. Only a successful, validated renewal may
+extend that deadline.
+
+Once NSD decides a refusal, an error in a later optional step must preserve the
+decided refusal. If producing the carried successor head fails, NSD returns
+the bare `publisher-not-ready` refusal.
+
 ### Carried successor head
 
 A `publisher-not-ready` reply to LeaseAcquire may carry the consumer's
