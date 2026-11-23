@@ -176,6 +176,7 @@ supported. Unknown operations are refused.
 | `DISCOVERY_MEDIA_TYPE` | `application/cbor` | this document |
 | `JWKS_PATH` | `/.well-known/jwks.json` | this document |
 | `MACHINE_REGISTER` | `machine.register` | this document |
+| `MACHINE_REGISTRATION_RECEIPT_V2` | `machine.registration_receipt.v2` | [Shared registration receipt exchange](#shared-registration-receipt-exchange) |
 | `MACHINE_AUTH` | `machine.auth` | this document |
 | `MACHINE_AUTH_PURPOSE` | `control` | this document |
 | `INFO_GET` | `info.get` | this document |
@@ -421,7 +422,9 @@ version, auth_methods, capabilities]`.
 
 - Auth methods are sorted unique values from `auth_key`, `device_flow`, `oauth2`.
 - Capabilities use the enrollment capability rules. Feature understanding maps to
-  declared capability identifiers without creating grants.
+  declared capability identifiers without creating grants. An NSD serving the
+  shared receipt route includes `machine.registration_receipt.v2` in this
+  list.
 - The instance realm hint is instance-level display metadata, not tenant
   authority. Provider and version are informational metadata.
 - `discovery_bytes` retains the exact ordered endpoints and separate envelope and
@@ -1757,11 +1760,9 @@ and each receipt correlation field.
 
 ## Historical shared registration recovery
 
-The existing authenticated `machine.registration_receipt.v1` operation retains
-its legacy named-field carrier, grant/operation locator, signature, nonce, time,
-recovery deadline and separate current-authority observation. Its adapter may
-carry the following pure versioned shared contracts as canonical bytes; these
-are not a BootstrapEnvelope, a new endpoint or a new receipt authority.
+During transition, `machine.registration_receipt.v1` retains its legacy
+named-field carrier, locators and signing rules. Its adapter and the shared
+receipt exchange carry the same pure versioned recovery contracts.
 
 `RegistrationRecoveryQuery` is exactly `[1, operation_id, membership_scope,
 request_digest]`: operation is the existing nonzero 16-byte approved operation,
@@ -1779,8 +1780,8 @@ old-source retirement and grant consumption, and return those persisted bytes
 on first response and exact recovery. A historical result without those bytes
 cannot be repaired by signing today's source. The existing named-field adapter
 compares the authenticated installation and query against the immutable result.
-Activation generation and credential incarnation remain facts of that existing
-receipt result and its current-authority comparison, not new shared fields.
+Activation generation and credential incarnation are facts of the original
+receipt result and its current-authority comparison.
 
 The ns pending replacement plan retains each approved operation, canonical
 request, unchanged committed binding, lifecycle authorization, pinned NSD
@@ -1811,6 +1812,94 @@ without re-signing. The account feature remains an unstable opt-in public
 surface; default-feature compatibility is checked through the existing semver
 entry point.
 
+
+## Shared registration receipt exchange
+
+`machine.registration_receipt.v2` is a confidential unary operation on
+`/api/v1/control`, using the normal signed M6 `BootstrapEnvelope` on HTTPS,
+Noise or QUIC. NSD advertises the exact operation string as a capability in its
+signed `info.get` only while it serves the shared route. A client selects the
+shared route using authenticated information from the pinned NSD. During
+transition the legacy route remains independently available to old callers.
+A refusal on the shared route does not authorize a retry on the legacy route.
+
+The payloads use schema 1 canonical CBOR arrays. The version of the operation
+distinguishes the shared exchange from the predecessor carrier.
+
+- `RegistrationReceiptRequest` is `[1, canonical_query_bytes]`. The nested
+  `RegistrationRecoveryQuery` contains the exact original operation ID,
+  membership and request digest. The request carries neither the original
+  enrollment grant nor a current bearer. The installation for that operation
+  signs the request, with a mandatory recipient equal to the independently
+  pinned NSD key. The query's NSD ID must be the configured NSD UUID in its
+  exact 16-byte order. The operation and Network IDs are the nonzero 16-byte
+  values of the old canonical uppercase ULIDs. The request uses a fresh
+  nonzero nonce under the normal carrier clock and replay rules.
+- `RegistrationReceiptResponse` is
+  `[1, canonical_attachment_bytes, condition, account, current_authority, consumed_at, checked_at, recovery_expires_at]`.
+  The attachment is the persisted `RegistrationRecoveryAttachment`, including
+  the byte-exact original signed acceptance. It supplies the original operation,
+  NSD and Network and the accepted installation and WireGuard peer key.
+  `condition` is the original `RegistrationCondition` with the exact Node ID,
+  credential incarnation and activation generation. The response is signed by
+  the same NSD key to the request's installation and echoes the request's nonce.
+- `account` is `[owner_user_id, account_identity]`. A Directory Account uses
+  `[0, identity]`. A Local Account uses `[1, network, user]` with
+  `network` equal to the receipt Network and `user` equal to `owner_user_id`.
+  All identifiers here are nonzero 16-byte values. The owner slot remains
+  independent of a Directory identity.
+- Times are unsigned Unix seconds. `consumed_at <= checked_at < recovery_expires_at`.
+  The producer copies the original consumption and exclusive recovery deadline
+  from the existing receipt result, preserving the post-consumption retention
+  window. `checked_at` is the time of the separate authority observation and
+  must be within 120 seconds of the signed response timestamp. The carrier
+  clock rule applies independently. The receiver requires
+  `now < recovery_expires_at`.
+
+NSD looks up the consumed operation by ID and authenticated installation,
+compares the stored query exactly and checks the immutable outcome against
+the attachment, including the committed installation, peer key, Network,
+and registered kind corresponding to the accepted profile. Both routes can
+read the same record and attach the same original bytes. NSD evaluates the
+current-authority flag for that exact outcome using the existing registration,
+Account, activation, credential and custody checks. A missing record, missing
+attachment, mismatched proof or expired history is refused. A revoked or
+superseded registration may still return its authenticated original result
+within the recovery window with `current_authority = false`. The exchange
+performs no registration, reactivation, credential issuance or source
+allocation. Absence or refusal does not prove that registration never committed.
+
+A client correlates the reply with its sent request and retained original
+registration. It verifies both the pinned NSD's outer signature and the
+original source signature. When it retained the original acceptance, it
+compares the acceptance exactly, including the original signature. When
+the original response was lost, it verifies the original registration
+decision, source custody and floors from the retained plan using
+`RegistrationRecoveryAttachment::validate`. Same-key capability updates and
+different-identity replacements retain their existing transition and floor
+checks. Replacement proof comes from the staged successor installation.
+Any custody change requires a positive current observation, unchanged local
+baselines, Account continuity and the operation's existing transition checks.
+The authenticated condition is a comparison token for subsequent admission.
+
+### Account continuity across versions
+
+The comparison is **normalized equivalence**. Decode the retained predecessor
+Account CBOR descriptor using its existing named-map layout. The Directory
+variant is a map with exactly `kind = "Directory"` and `identity`. The Local
+variant has exactly `kind = "Local"`, `network` and `user`. Require the retained
+registration's separate `owner_user_id` as well. Translate each canonical
+nonzero uppercase ULID to its 16-byte big-endian value with no aliases.
+Compare the owner, variant and every identifier exactly to the new Account
+context. For Local, also require the same membership Network and owner.
+Different variants, owners, Directory identities, Local Networks or users
+are distinct. The shared receipt never supplies the expected predecessor
+context. On restart the comparison uses the previously retained Account.
+Keep the predecessor journal bytes readable by the old binary for rollback.
+
+Independent Python vectors cover both Account variants, signed capability
+advertisement, fresh and retained history, lost response, capability update,
+identity replacement, expiry, revocation and carrier or proof disagreement.
 
 ## Private ordinary NodeRecord submission
 

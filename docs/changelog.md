@@ -1,5 +1,13 @@
 ## 2026-11-23 [feature]
 
+Prepare 0.25.0 with `machine.registration_receipt.v2` on the signed control
+carrier. Preserve the original recovery attachment, registration condition,
+Account context and authority observation. Advertise the shared route through
+signed information and define normalized Account equivalence for staged
+gateway operations. Add independently signed exchange vectors.
+
+## 2026-11-23 [feature]
+
 Prepare 0.24.0 with bind-instance evidence for long Service lease admission.
 A versioned signed bind reply supplies a distinct ID for each real bind.
 Only the versioned, sequenced runtime declaration can change long

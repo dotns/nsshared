@@ -5,6 +5,7 @@ mod envelope;
 mod exchange;
 mod node_l3_route_admission;
 mod node_l3_status;
+mod registration_receipt;
 mod reports;
 mod runtime_declaration;
 mod service_control;
