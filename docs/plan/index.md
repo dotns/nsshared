@@ -222,3 +222,5 @@ Each plan is a single line linking to its detail file. All detailed information 
 - [x] [**Carried Service successor head**](20261122-1255-service-successor-head.md) `2026-11-22`
 
 - [x] [**20261123-0823-service-lease-long Long Service leases**](20261123-0823-service-lease-long.md) `2026-11-23`
+
+- [x] [**20261123-0841-bind-lease-request-ceiling Bind the Service lease ceiling to each request**](20261123-0841-bind-lease-request-ceiling.md) `2026-11-23`

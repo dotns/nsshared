@@ -219,6 +219,8 @@ pub struct ReadyProof {
     pub snapshot_digest: Digest,
     /// Compiled service enforcement digest.
     pub enforcement_policy_digest: Digest,
+    /// Maximum accepted reply duration, in milliseconds. The legacy bound is omitted on the wire.
+    pub max_lease_ms: u64,
 }
 
 /// One consumer service request.
@@ -243,6 +245,8 @@ pub struct LeaseAcquire {
     pub snapshot_digest: Digest,
     /// Sorted per-service requests.
     pub services: Vec<ServiceLeaseRef>,
+    /// Maximum accepted reply duration, in milliseconds. The legacy bound is omitted on the wire.
+    pub max_lease_ms: u64,
 }
 
 /// One service lease result.
@@ -258,8 +262,8 @@ pub struct LeaseResult {
     pub consumer_seq: Option<u64>,
     /// Remaining milliseconds at reply time.
     ///
-    /// The codec enforces the wire ceiling. Callers enforce the bound for the
-    /// authenticated runtime's negotiated lease capability.
+    /// The codec enforces the wire ceiling. The caller checks the limit from the exact
+    /// pending request before applying a reply.
     pub remaining_ms: u64,
     /// `ok` or a stable error code.
     pub result: String,

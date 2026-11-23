@@ -7,6 +7,8 @@ use nsshared_codec::cbor::value::{Value, ValueError, decode_canonical, encode_ca
 
 mod body;
 
+pub(super) const LEASE_BOUND_FIELD: &str = "max_lease_ms";
+
 /// Capability exchanged before M6 messages.
 pub const CAPABILITY: &str = "service_control.v1";
 /// Wire schema number.
@@ -808,6 +810,13 @@ pub(crate) fn field<'a>(
     map.iter()
         .find_map(|(key, value)| (key == name).then_some(value))
         .ok_or(ContractError::InvalidField)
+}
+pub(super) fn lease_request_bound(fields: &[(String, Value)]) -> Result<u64, ContractError> {
+    match field(fields, LEASE_BOUND_FIELD).ok() {
+        None => Ok(MAX_LEASE_MS),
+        Some(Value::UInt(LONG_MAX_LEASE_MS)) => Ok(LONG_MAX_LEASE_MS),
+        Some(_) => Err(ContractError::InvalidField),
+    }
 }
 pub(crate) fn exact_map<'a>(
     value: &'a Value,

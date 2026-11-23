@@ -155,7 +155,7 @@ pub(super) fn validate(envelope: &Envelope) -> Result<(), ContractError> {
             fields
         }
         "listener.ready" | "lease.refresh" => {
-            let fields = exact_map(
+            let fields = lease_request_fields(
                 &envelope.body,
                 &[
                     "service_ref",
@@ -169,6 +169,7 @@ pub(super) fn validate(envelope: &Envelope) -> Result<(), ContractError> {
                     "snapshot_revision",
                     "snapshot_digest",
                     "enforcement_policy_digest",
+                    LEASE_BOUND_FIELD,
                 ],
             )?;
             proposal_binding(fields, envelope)?;
@@ -179,13 +180,14 @@ pub(super) fn validate(envelope: &Envelope) -> Result<(), ContractError> {
             fields
         }
         "lease.acquire" => {
-            let fields = exact_map(
+            let fields = lease_request_fields(
                 &envelope.body,
                 &[
                     "consumer_seq",
                     "snapshot_revision",
                     "snapshot_digest",
                     "services",
+                    LEASE_BOUND_FIELD,
                 ],
             )?;
             nonzero(field(fields, "consumer_seq")?)?;
@@ -401,6 +403,21 @@ fn service_ref(value: &Value, envelope: &Envelope) -> Result<ServiceRef, Contrac
         return Err(ContractError::DigestConflict);
     }
     Ok(reference)
+}
+
+fn lease_request_fields<'a>(value: &'a Value, names: &[&str]) -> Result<Fields<'a>, ContractError> {
+    let Value::Map(body) = value else {
+        return Err(ContractError::InvalidField);
+    };
+    // The last name is the sole optional field.
+    let names = if field(body, LEASE_BOUND_FIELD).is_ok() {
+        names
+    } else {
+        &names[..names.len() - 1]
+    };
+    let fields = exact_map(value, names)?;
+    lease_request_bound(fields)?;
+    Ok(fields)
 }
 
 fn proposal_binding(fields: Fields<'_>, envelope: &Envelope) -> Result<(), ContractError> {
