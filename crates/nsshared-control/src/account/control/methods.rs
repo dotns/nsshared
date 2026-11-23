@@ -13,6 +13,8 @@ pub const EDGE_MATERIAL_GET: &str = "edge.material.get";
 
 /// Registration operation inside the signed carrier.
 pub const MACHINE_REGISTER: &str = "machine.register";
+/// Confidential historical receipt operation and signed information capability.
+pub const MACHINE_REGISTRATION_RECEIPT_V2: &str = "machine.registration_receipt.v2";
 /// Authentication operation inside the signed carrier.
 pub const MACHINE_AUTH: &str = "machine.auth";
 /// Signed information operation.
