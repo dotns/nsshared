@@ -3,8 +3,9 @@
 Prepare 0.23.0 with `service_lease_long.v1`. The Service lease reply codec
 accepts up to 120 seconds for consumer and publisher replies. NSD and callers
 enforce the authenticated runtime's bound, with 30 seconds for legacy runtimes.
-Specify runtime capability admission for Nodes and gateways, the 10-second
-heartbeat, and jittered renewal of long grants.
+Sign the accepted ceiling in each lease request and reject success above it.
+Specify home runtime admission for gateways, per-renewal heartbeat receipts,
+and jittered renewal of long grants.
 
 ## 2026-11-22 [docs]
 

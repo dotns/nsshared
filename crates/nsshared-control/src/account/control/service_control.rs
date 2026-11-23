@@ -80,6 +80,9 @@ pub enum ServiceControlError {
     /// Carrier direction, body, recipient or correlation differs.
     #[error("service control context mismatch")]
     Context,
+    /// A correlated lease success exceeds the pending request's ceiling. This supplies no fence.
+    #[error("service lease duration exceeds the pending request bound")]
+    LeaseBound,
     /// SSE data is not canonical bounded base64url.
     #[error("invalid service control event encoding")]
     Encoding,
@@ -208,7 +211,8 @@ fn same_context(request: &Message, reply: &Message) -> bool {
 
 /// Compares a signed reply with an exact retained pending request.
 /// # Errors
-/// Refuses authentication, nonce, legal-pair or M6 context/content mismatches.
+/// Refuses authentication, nonce, legal-pair or M6 context/content mismatches,
+/// and lease successes above the pending request's ceiling.
 pub fn validate_unary_reply(
     envelope: &BootstrapEnvelope,
     expected: &EnvelopeExpectation<'_>,
@@ -347,22 +351,35 @@ fn validate_pair(request: &Message, reply: &Message) -> Result<(), ServiceContro
             MessageBody::ListenerReady(body) | MessageBody::LeaseRefresh(body),
             MessageBody::LeaseResult(result),
         ) => {
-            result.service.service_ref == body.proposal.service_ref
-                && result.service.listener_revision == body.proposal.listener_revision
-                && result.service.intent_digest == body.proposal.intent_digest
-                && result.refresh_seq == Some(body.refresh_seq)
-                && result.consumer_seq.is_none()
+            require(
+                result.service.service_ref == body.proposal.service_ref
+                    && result.service.listener_revision == body.proposal.listener_revision
+                    && result.service.intent_digest == body.proposal.intent_digest
+                    && result.refresh_seq == Some(body.refresh_seq)
+                    && result.consumer_seq.is_none(),
+            )?;
+            return validate_lease_bound(result.remaining_ms, body.max_lease_ms);
         }
         (MessageBody::LeaseAcquire(body), MessageBody::LeaseResult(result)) => {
-            body.services.len() == 1
-                && body.services.first() == Some(&result.service)
-                && result.consumer_seq == Some(body.consumer_seq)
-                && result.refresh_seq.is_none()
-                && result.snapshot_revision == Some(body.snapshot_revision)
-                && result.snapshot_digest == Some(body.snapshot_digest)
+            require(
+                body.services.len() == 1
+                    && body.services.first() == Some(&result.service)
+                    && result.consumer_seq == Some(body.consumer_seq)
+                    && result.refresh_seq.is_none()
+                    && result.snapshot_revision == Some(body.snapshot_revision)
+                    && result.snapshot_digest == Some(body.snapshot_digest),
+            )?;
+            return validate_lease_bound(result.remaining_ms, body.max_lease_ms);
         }
         _ => false,
     })
+}
+
+fn validate_lease_bound(remaining_ms: u64, max_lease_ms: u64) -> Result<(), ServiceControlError> {
+    if remaining_ms > max_lease_ms {
+        return Err(ServiceControlError::LeaseBound);
+    }
+    Ok(())
 }
 
 /// Accepted stream facts supplied by the consumer, without durable state.
