@@ -2,9 +2,10 @@
 
 Prepare 0.24.0 with bind-instance evidence for long Service lease admission.
 A versioned signed bind reply supplies a distinct ID for each real bind.
-Versioned runtime declarations and signed capability authentication echo
-that ID, including when a lapsed runtime rebinds under the same public fence.
-Legacy bind and declaration wire formats are preserved.
+Only the versioned, sequenced runtime declaration can change long
+admission. It echoes the current bind ID, and an older snapshot cannot
+override a withdrawal. Live same-custody binds reuse their evidence and
+legacy wire formats are preserved.
 
 ## 2026-11-23 [feature]
 
