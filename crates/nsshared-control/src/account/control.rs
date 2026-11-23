@@ -44,7 +44,7 @@ pub use methods::{
     MACHINE_DISCONNECT, MACHINE_HEARTBEAT, MACHINE_REGISTER, MAX_PUBLICATION_BYTES,
     MAX_PUBLICATION_ENCODED_BYTES, MAX_PUBLICATION_FRAMED_BYTES, NODE_HEARTBEAT, NODE_L3_STATUS,
     NODE_POSTURE, NODE_RECORD_REPORT, NODE_ROUTE_CLEAR, NODE_ROUTE_CLEAR_EXCEPT, NODE_ROUTE_SELECT,
-    NODE_RUNTIME_DECLARE, NODE_SUBNET_REPORT, SERVICE_CONTROL,
+    NODE_RUNTIME_DECLARE, NODE_RUNTIME_DECLARE_V2, NODE_SUBNET_REPORT, SERVICE_CONTROL,
 };
 pub use node_l3_status::{
     NodeL3Status, NodeL3StatusContext, NodeL3StatusKey, NodeL3StatusRequest, NodeL3StatusResponse,
@@ -82,7 +82,7 @@ pub use registration_recovery::{
 
 pub use runtime_declaration::{
     MAX_RUNTIME_DECLARATION_BYTES, RuntimeDeclarationAccepted, RuntimeDeclarationRequest,
-    runtime_declaration_digest,
+    RuntimeDeclarationRequestV2, runtime_declaration_digest, validate_runtime_bind_id,
 };
 
 pub use node_record_report::{
