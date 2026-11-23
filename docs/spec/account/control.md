@@ -655,6 +655,25 @@ custody or a committed effect. Those checks and transactions remain consumer
 responsibilities. No transport, registration acceptance field, or payload
 identity key is added. These contracts are part of the public account API from `v0.8.0`.
 
+### Service runtime liveness
+
+The Service runtime lease is 120 seconds for a runtime admitted with
+`service_lease_long.v1` and 30 seconds otherwise. This includes the enrolled
+gateway's home Service runtime. NSD applies the bound on runtime lease renewal,
+including renewal coupled to Service grant issuance. Consumers use the
+original request anchor for local deadlines and advance them only on a
+validated success. The runtime heartbeat interval is 10 seconds
+(`RUNTIME_HEARTBEAT_MS`). The Service authority lease is 30 seconds.
+
+For a successful fenced heartbeat of a runtime admitted to long leases,
+NSD includes `service_lease_long.v1` in `NodeHeartbeatResponse.heartbeat.features`
+only when the accepted heartbeat provides the long runtime lease. The
+authenticated receipt must match the current scope, runtime ID, generation,
+authority epoch and request ID. Its feature confirms the negotiated bound for
+that runtime. Clients use the 30-second bound until that confirmation and
+establish it again for a replacement runtime or epoch. A declaration receipt
+alone can also come from an NSD that treats the token as unknown.
+
 ### Signed Node liveness refusals
 
 `NodeLivenessRefusal` is a separate version-1 negative receipt. Its exact
@@ -1328,11 +1347,49 @@ before its deadline. A local timeout or a signed `storage-unavailable` or
 `authority-unavailable` refusal supplies no fence for the existing permit.
 The consumer may continue using that permit while its binding is current
 and until its original deadline. Only a successful, validated renewal may
-extend that deadline.
+extend that deadline. The same timing applies to publisher readiness: an
+authenticated refusal that fences the lease ends readiness immediately. An
+unanswered renewal leaves each permit or readiness lease at its own deadline.
 
 Once NSD decides a refusal, an error in a later optional step must preserve the
 decided refusal. If producing the carried successor head fails, NSD returns
 the bare `publisher-not-ready` refusal.
+
+### Long Service leases
+
+`service_lease_long.v1` (`LONG_LEASE_CAPABILITY`) is an opt-in runtime
+capability. NSD admits it for a Node or enrolled gateway whose current
+authenticated Service runtime declares it alongside `service_control.v1` and
+`service_snapshot.v3`. On a runtime authentication carrier with a signed
+`capabilities` list, put the token in that list. The shared `machine.auth`
+tuple has no runtime capability list. On that carrier, both Nodes and gateways
+send the token in the signed `node.runtime.declare.v1` capability list after
+shared authentication and Service runtime bind, using the accepted registration,
+current `nodes` source binding and exact runtime fence.
+
+NSD must accept the token from enrolled gateways as well as Nodes under the
+same current-runtime, custody and source checks. It records admission for the
+authenticated subject, NSD, Network, runtime ID, generation and authority epoch.
+A new runtime or epoch must declare support again. Omission from a subsequent
+accepted capability snapshot withdraws support for future issuance. Enrollment
+metadata and gateway reports do not establish runtime support. A gateway uses
+its existing accepted enrollment for this declaration.
+
+A successful `lease.result` carries at most 120,000 ms
+(`LONG_MAX_LEASE_MS`) for the admitted runtime and at most 30,000 ms
+(`MAX_LEASE_MS`) otherwise. This bound applies to the consumer result and both
+publisher replies (`ListenerReady` and `LeaseRefresh`). A consumer grant also
+ends by the confirmed publisher's deadline. The codec accepts the full
+120,000 ms range. Before using a successful reply, the caller must correlate it
+and refuse a duration above the bound negotiated for its current runtime
+(see [Service runtime liveness](#service-runtime-liveness)).
+
+For a successful lease with an issued lifetime over 30 seconds, consumer and
+publisher renew at `anchor + min(remaining / 2, 30 s)`, with ±10% jitter on the
+delay. Use the retained original request anchor and the issued `remaining_ms`.
+A successful lease of 30 seconds or less keeps the existing renewal cadence,
+with caps of 10 seconds for Node consumers and 5 seconds for Node publishers and
+gateways. Renewal scheduling leaves the lease deadline unchanged.
 
 ### Carried successor head
 

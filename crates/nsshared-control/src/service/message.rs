@@ -13,6 +13,8 @@ pub const PUBLISHER_NOT_READY: &str = "publisher-not-ready";
 /// Service session holds this capability alongside `service_control.v1` and
 /// `service_snapshot.v3`. Without it the refusal stays the bare error.
 pub const SUCCESSOR_HEAD_CAPABILITY: &str = "service_successor_head.v1";
+/// The authenticated runtime supports long Service grants and runtime leases.
+pub const LONG_LEASE_CAPABILITY: &str = "service_lease_long.v1";
 
 /// Every message kind in schema 1. Unknown kinds are rejected.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -254,7 +256,10 @@ pub struct LeaseResult {
     pub refresh_seq: Option<u64>,
     /// Consumer sequence, or null for a publisher.
     pub consumer_seq: Option<u64>,
-    /// Remaining milliseconds at reply time, bounded to 30000.
+    /// Remaining milliseconds at reply time.
+    ///
+    /// The codec enforces the wire ceiling. Callers enforce the bound for the
+    /// authenticated runtime's negotiated lease capability.
     pub remaining_ms: u64,
     /// `ok` or a stable error code.
     pub result: String,

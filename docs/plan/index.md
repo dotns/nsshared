@@ -220,3 +220,5 @@ Each plan is a single line linking to its detail file. All detailed information 
 - [x] [**Snapshot refresh hint contract**](20261122-1950-snapshot-refresh-hint.md) `2026-11-22`
 
 - [x] [**Carried Service successor head**](20261122-1255-service-successor-head.md) `2026-11-22`
+
+- [x] [**20261123-0823-service-lease-long Long Service leases**](20261123-0823-service-lease-long.md) `2026-11-23`

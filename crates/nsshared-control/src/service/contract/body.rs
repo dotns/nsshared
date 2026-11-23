@@ -238,7 +238,7 @@ pub(super) fn validate(envelope: &Envelope) -> Result<(), ContractError> {
                 return Err(ContractError::InvalidField);
             }
             let remaining = unsigned(field(fields, "remaining_ms")?)?;
-            if remaining > MAX_LEASE_MS {
+            if remaining > LONG_MAX_LEASE_MS {
                 return Err(ContractError::InvalidField);
             }
             if result != "ok" && !ERROR_CODES.contains(&result) {

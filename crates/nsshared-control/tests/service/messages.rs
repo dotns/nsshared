@@ -684,6 +684,50 @@ fn snapshot_v3_distinguishes_publisher_replacement_from_regrant() {
 }
 
 #[test]
+fn consumer_and_publisher_lease_results_enforce_wire_ceiling() {
+    let vectors = canonical_vectors();
+    for key in ["consumer_result_cbor", "publisher_result_cbor"] {
+        let bytes = nsshared_testkit::hex::unhex(vectors[key].as_str().unwrap());
+        let mut wire = decode_canonical(&bytes).unwrap();
+        for remaining_ms in [30_000, 120_000] {
+            *named(named(&mut wire, "body"), "remaining_ms") = Value::UInt(remaining_ms);
+            let bytes = encode_canonical(&wire).unwrap();
+            let message = Message::decode(&bytes).unwrap();
+            let MessageBody::LeaseResult(lease) = &message.body else {
+                unreachable!()
+            };
+            assert_eq!(lease.remaining_ms, remaining_ms);
+            assert_eq!(message.encode().unwrap(), bytes);
+        }
+        *named(named(&mut wire, "body"), "remaining_ms") = Value::UInt(120_001);
+        assert_eq!(
+            Message::decode(&encode_canonical(&wire).unwrap()),
+            Err(ContractError::InvalidField)
+        );
+    }
+}
+
+#[test]
+fn legacy_caller_refuses_lease_results_above_its_bound() {
+    let vectors = canonical_vectors();
+    for key in ["consumer_result_cbor", "publisher_result_cbor"] {
+        let bytes = nsshared_testkit::hex::unhex(vectors[key].as_str().unwrap());
+        let mut wire = decode_canonical(&bytes).unwrap();
+        for (remaining_ms, accepted) in [(30_000, true), (30_001, false)] {
+            *named(named(&mut wire, "body"), "remaining_ms") = Value::UInt(remaining_ms);
+            let message = Message::decode(&encode_canonical(&wire).unwrap()).unwrap();
+            let MessageBody::LeaseResult(lease) = message.body else {
+                unreachable!()
+            };
+            assert_eq!(
+                lease.remaining_ms <= nsshared_control::service::MAX_LEASE_MS,
+                accepted
+            );
+        }
+    }
+}
+
+#[test]
 fn consumer_and_publisher_results_match_independent_vectors() {
     let vectors = canonical_vectors();
     let mut publisher = cases()
