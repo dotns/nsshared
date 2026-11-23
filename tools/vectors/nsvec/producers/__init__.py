@@ -22,6 +22,7 @@ from nsvec.producers.control.account.control import node_l3_status as control_ac
 from nsvec.producers.control.account.control import node_liveness as control_account_control_node_liveness
 from nsvec.producers.control.account.control import node_liveness_refusal as control_account_control_node_liveness_refusal
 from nsvec.producers.control.account.control import node_posture as control_account_control_node_posture
+from nsvec.producers.control.account.control import registration_receipt as control_account_control_registration_receipt
 from nsvec.producers.control.account.control import reports as control_account_control_reports
 from nsvec.producers.control.account.control import runtime_declaration as control_account_control_runtime_declaration
 from nsvec.producers.control.account.control import service_control as control_account_control_service_control
@@ -85,6 +86,7 @@ PRODUCERS = [
     rendezvous_registry_state,
     control_account_control_envelope,
     control_account_control_exchange,
+    control_account_control_registration_receipt,
     control_account_control_node_l3_route_admission,
     control_account_control_node_l3_status,
     control_account_control_reports,

@@ -275,3 +275,5 @@ Each task is a single line linking to its detail file. All detailed information 
 - [x] [**20261123-1457-bind-instance-evidence Bind-instance evidence for long Service leases**](20261123-1457-bind-instance-evidence.md) `P1`
 
 - [x] [**20261123-1518-order-long-lease-admission Order long Service lease admission**](20261123-1518-order-long-lease-admission.md) `P1`
+
+- [x] [**20261123-1545-registration-receipt-exchange Shared registration receipt exchange**](20261123-1545-registration-receipt-exchange.md) `P1`

@@ -228,3 +228,5 @@ Each plan is a single line linking to its detail file. All detailed information 
 - [x] [**20261123-1457-bind-instance-evidence Bind-instance evidence for long Service leases**](20261123-1457-bind-instance-evidence.md) `2026-11-23`
 
 - [x] [**20261123-1518-order-long-lease-admission Order long Service lease admission**](20261123-1518-order-long-lease-admission.md) `2026-11-23`
+
+- [x] [**20261123-1546-registration-receipt-exchange Shared registration receipt exchange**](20261123-1546-registration-receipt-exchange.md) `2026-11-23`
