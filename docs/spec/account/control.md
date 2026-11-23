@@ -1836,13 +1836,21 @@ distinguishes the shared exchange from the predecessor carrier.
   values of the old canonical uppercase ULIDs. The request uses a fresh
   nonzero nonce under the normal carrier clock and replay rules.
 - `RegistrationReceiptResponse` is
-  `[1, canonical_attachment_bytes, condition, account, current_authority, consumed_at, checked_at, recovery_expires_at]`.
+  `[1, canonical_attachment_bytes, condition, account, current_authority, consumed_at, checked_at, recovery_expires_at, kind, machine_id]`.
   The attachment is the persisted `RegistrationRecoveryAttachment`, including
   the byte-exact original signed acceptance. It supplies the original operation,
   NSD and Network and the accepted installation and WireGuard peer key.
   `condition` is the original `RegistrationCondition` with the exact Node ID,
   credential incarnation and activation generation. The response is signed by
   the same NSD key to the request's installation and echoes the request's nonce.
+- `kind` is the original registered machine kind (0 Connector, 1 Gateway).
+  `machine_id` is the original public machine locator, a nonblank text string
+  of at most 256 UTF-8 bytes without control characters. Both are copied
+  from the consumed outcome and signed by the outer envelope. The client
+  compares kind to the local approval flow and compares the public ID exactly
+  when it has an independent ID for the approved machine. On first enrollment
+  or replacement the NSD-assigned ID may be unknown until the receipt. The
+  shared `explicit-gateway-profile` is valid for both machine kinds.
 - `account` is `[owner_user_id, account_identity]`. A Directory Account uses
   `[0, identity]`. A Local Account uses `[1, network, user]` with
   `network` equal to the receipt Network and `user` equal to `owner_user_id`.
@@ -1858,9 +1866,9 @@ distinguishes the shared exchange from the predecessor carrier.
 
 NSD looks up the consumed operation by ID and authenticated installation,
 compares the stored query exactly and checks the immutable outcome against
-the attachment, including the committed installation, peer key, Network,
-and registered kind corresponding to the accepted profile. Both routes can
-read the same record and attach the same original bytes. NSD evaluates the
+the attachment, including the committed installation, peer key and Network.
+The producer copies the stored kind and public ID independently of the profile.
+Both routes can read the same record and attach the same original bytes. NSD evaluates the
 current-authority flag for that exact outcome using the existing registration,
 Account, activation, credential and custody checks. A missing record, missing
 attachment, mismatched proof or expired history is refused. A revoked or
@@ -1869,18 +1877,36 @@ within the recovery window with `current_authority = false`. The exchange
 performs no registration, reactivation, credential issuance or source
 allocation. Absence or refusal does not prove that registration never committed.
 
-A client correlates the reply with its sent request and retained original
-registration. It verifies both the pinned NSD's outer signature and the
-original source signature. When it retained the original acceptance, it
-compares the acceptance exactly, including the original signature. When
-the original response was lost, it verifies the original registration
-decision, source custody and floors from the retained plan using
-`RegistrationRecoveryAttachment::validate`. Same-key capability updates and
-different-identity replacements retain their existing transition and floor
-checks. Replacement proof comes from the staged successor installation.
-Any custody change requires a positive current observation, unchanged local
-baselines, Account continuity and the operation's existing transition checks.
-The authenticated condition is a comparison token for subsequent admission.
+`RegistrationReceiptResponse::from_envelope` correlates the reply with the
+sent request and independently retained operation and registration. It verifies
+both the pinned NSD's outer signature and the original source signature.
+`RegistrationReceiptAcceptance::Retained` compares the original acceptance
+exactly, including the source signature.
+
+`RegistrationReceiptAcceptance::Recover` uses the staged request and any
+accepted predecessor independently kept in the durable plan. Initial
+enrollment requires the Initial decision. A capability update requires the
+same binding, the Equal decision and absent lifecycle. Identity replacement
+requires the approved lifecycle to link the predecessor and staged successor
+bindings and the acceptance to carry the IdentityReplacement decision. The
+staged successor signs its lookup. The signed source must bind the same
+NSD, the staged installation as recipient and source Node, and the exact
+Network, nodes scope and profile. The contribution and both counters are
+nonzero. With a predecessor, the source epoch and generation must each
+meet the corresponding predecessor floor. A replacement contribution must
+differ from the predecessor contribution. The freshly allocated contribution
+and generation come from the verified original receipt and are not expected
+inputs. The exact-source `RegistrationRecoveryAttachment::validate` remains
+available to callers that independently know the complete source tuple.
+
+Only the authenticated and correlated receipt exposes `current_condition`.
+At custody use the carrier timestamp must still be within 60 seconds of the
+actual decision time, the recovery deadline must still be in the future,
+and the separate current-authority observation must be positive. Decoded
+wire history and stale or revoked observations grant no current condition.
+The caller still checks unchanged local baselines, Account continuity, the
+original approval deadline and the transition's condition rules. The current
+condition is a comparison token for subsequent admission.
 
 ### Account continuity across versions
 

@@ -28,3 +28,12 @@ Retaining the old receipt codec in a gateway crate would keep the predecessor pr
 ## Annotations
 
 The 2026-11-23 owner decision and implementation dispatch approve step one of option B and allow either a versioned predecessor Account encoding or defined normalized equivalence.
+
+The contract review requires the registered kind and public machine locator in
+the signed result, freshness at each current-condition use and a recovery mode
+that verifies against durable predecessor facts. The staged plan supplies the
+operation, request and expected kind. Previously accepted custody supplies the
+source floors and the contribution that a replacement must retire. NSD assigns
+the new machine locator and source tuple, so recovery compares an independent
+public ID when one exists and validates the new signed tuple against the
+retained bounds and transition.

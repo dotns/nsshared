@@ -79,8 +79,9 @@ pub use service_control::{
 pub use signed_request::{SignedAccountRequest, SignedUrlScope};
 
 pub use registration_receipt::{
-    RegistrationReceiptAccount, RegistrationReceiptAccountIdentity, RegistrationReceiptRequest,
-    RegistrationReceiptResponse,
+    AuthenticatedRegistrationReceipt, RegistrationReceiptAcceptance, RegistrationReceiptAccount,
+    RegistrationReceiptAccountIdentity, RegistrationReceiptExpectation, RegistrationReceiptKind,
+    RegistrationReceiptObservation, RegistrationReceiptRequest, RegistrationReceiptResponse,
 };
 pub use registration_recovery::{
     RegistrationRecoveryAttachment, RegistrationRecoveryExpectation, RegistrationRecoveryQuery,

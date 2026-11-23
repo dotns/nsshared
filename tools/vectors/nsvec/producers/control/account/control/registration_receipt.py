@@ -34,15 +34,18 @@ def carrier(direction, seed, recipient, payload, time, nonce, op=OP):
     return signed(seed, (envelope.REQUEST, envelope.RESPONSE)[direction], content)
 
 
-def registration(binding, capabilities, decision, operation, lifecycle=None):
+def registration(binding, capabilities, decision, operation, lifecycle=None,
+                 source_changes=()):
     enrollment = cbor.encode([1, binding, capabilities])
     request = cbor.encode([1, SCOPE, enrollment, PROFILE, b"provisioned", lifecycle])
     query = [1, bytes([operation]) * 16, SCOPE, hashlib.sha256(request).digest()]
     identity = binding[1]
-    source = cbor.encode([1, KEYS[2], identity, REALM, "nodes", PROFILE, identity,
-                          bytes([operation if decision == 2 else 11]) * 16, 2, 3])
+    source = [1, KEYS[2], identity, REALM, "nodes", PROFILE, identity,
+              bytes([operation if decision == 2 else 11]) * 16, 2, 4 if decision == 2 else 3]
+    for index, value in source_changes:
+        source[index] = value
     acceptance = cbor.encode([1, SCOPE, enrollment, PROFILE, decision,
-                              signed(2, b"ns.account.source-binding.v1\0", source)])
+                              signed(2, b"ns.account.source-binding.v1\0", cbor.encode(source))])
     attachment = cbor.encode([1, cbor.encode(query), acceptance])
     return request, query, attachment, acceptance
 
@@ -57,13 +60,14 @@ def vectors():
     out = []
 
     def emit(name, planned=original, seed=1, nonce_byte=20, checked=501, now=None,
-             result="current", request_change=None, response_change=None, **overrides):
+             result="current", mode="retained", expected_kind=1, expected_id="g-original",
+             request_change=None, response_change=None, **overrides):
         request, query, attachment, acceptance = planned
         nonce = bytes([nonce_byte]) * 16
         now = checked if now is None else now
         request_payload = cbor.encode([1, cbor.encode(query)])
         response_payload = [1, attachment, ORIGINAL_CONDITION, DIRECTORY, result != "revoked",
-                            500, checked, 500 + 30 * 86400]
+                            500, checked, 500 + 30 * 86400, 1, "g-original"]
         for index, value in overrides.get("fields", []):
             response_payload[index] = value
         if request_change is not None:
@@ -83,19 +87,49 @@ def vectors():
         )
         if overrides.get("bad_signature"):
             response_bytes = response_bytes[:-1] + bytes([response_bytes[-1] ^ 1])
-        out.append([("name", name), ("kind", "exchange"), ("result", result),
-                    ("now", now), ("request", request_bytes), ("response", response_bytes),
-                    ("registration", request), ("acceptance", acceptance),
-                    ("nsd", NSD), ("issuer_pin", envelope.pin(KEYS[2])),
-                    ("installation_pin", envelope.pin(KEYS[seed]))])
+        values = [("name", name), ("kind", "exchange"), ("result", result),
+                  ("now", now), ("request", request_bytes), ("response", response_bytes),
+                  ("registration", request), ("operation", query[1]), ("mode", mode),
+                  ("expected_kind", expected_kind), ("expected_id", expected_id or "-"),
+                  ("nsd", NSD), ("issuer_pin", envelope.pin(KEYS[2])),
+                  ("installation_pin", envelope.pin(KEYS[seed]))]
+        if mode == "retained":
+            values.append(("acceptance", acceptance))
+        out.append(values)
 
-    emit("fresh")
+    emit("fresh", mode="initial", expected_id=None)
     emit("retained", nonce_byte=21, checked=1900)
-    emit("lost-response", nonce_byte=22, checked=1901)
-    emit("capability-update", planned=updated, checked=1902,
+    emit("lost-response", nonce_byte=22, checked=1901, mode="initial", expected_id=None)
+    emit("capability-update", planned=updated, checked=1902, mode="transition",
          fields=[(2, updated_condition)])
-    emit("identity-replacement", planned=replacement, seed=3, checked=1903,
-         fields=[(2, replaced_condition)])
+    emit("identity-replacement", planned=replacement, seed=3, checked=1903, mode="transition",
+         expected_id=None, fields=[(2, replaced_condition), (9, "g-successor")])
+    emit("connector", expected_kind=0, expected_id="n-original",
+         fields=[(8, 0), (9, "n-original")])
+    emit("connector-for-gateway", fields=[(8, 0)], result="response-refused")
+    emit("gateway-for-connector", expected_kind=0, result="response-refused")
+    emit("wrong-public-machine-id", fields=[(9, "g-other")], result="response-refused")
+    emit("blank-public-machine-id", expected_id=None, fields=[(9, "   ")], result="response-refused")
+    emit("empty-public-machine-id", expected_id=None, fields=[(9, "")], result="response-refused")
+    emit("unknown-machine-kind", fields=[(8, 2)], result="response-refused")
+    for name, change in [
+        ("replacement-reused-contribution", (7, bytes([11]) * 16)),
+        ("replacement-old-epoch", (8, 1)),
+        ("replacement-old-generation", (9, 2)),
+        ("replacement-wrong-scope", (4, "egress")),
+        ("replacement-wrong-recipient", (2, KEYS[1])),
+        ("replacement-wrong-source-node", (6, KEYS[1])),
+    ]:
+        changed = registration(NEW_BINDING, ["node.control"], 2, 13, lifecycle, [change])
+        emit(name, planned=changed, seed=3, mode="transition", expected_id=None,
+             fields=[(2, replaced_condition), (9, "g-successor")], result="response-refused")
+    emit("replacement-wrong-decision",
+         planned=registration(NEW_BINDING, ["node.control"], 1, 13, lifecycle),
+         seed=3, mode="transition", expected_id=None, result="response-refused")
+    emit("update-old-generation",
+         planned=registration(OLD_BINDING, ["gateway_public_edge.v1", "node.control"], 1, 12,
+                              source_changes=[(9, 2)]),
+         mode="transition", result="response-refused")
     emit("local-history", checked=1904, fields=[(3, LOCAL)])
     emit("revoked", nonce_byte=23, checked=1905, result="revoked")
     emit("just-before-expiry", now=1999, checked=1999, fields=[(7, 2000)])
