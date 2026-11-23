@@ -44,10 +44,12 @@ def vectors():
         return [(label + "_request", signed(cbor.encode_value(bind), "service.control.v1", nonce, sent_at)),
                 (label + "_reply", signed(cbor.encode_value(reply), "service.control.v1", nonce, sent_at, True))]
 
-    def legacy_declaration(seq):
+    def legacy_declaration(seq, *, long=True):
+        capabilities = ["service_control.v1", "service_snapshot.v3"]
+        if long:
+            capabilities.insert(1, "service_lease_long.v1")
         return cbor.encode([1, scope, [1, node, bytes([5]) * 32, 2],
-                            [ident(6), ident(7), ident(8)], signed_source, fence, seq,
-                            ["service_control.v1", "service_lease_long.v1", "service_snapshot.v3"]])
+                            [ident(6), ident(7), ident(8)], signed_source, fence, seq, capabilities])
 
     operation = "node.runtime.declare.v2"
     old_bind_id, new_bind_id = ident(19), ident(20)
@@ -56,6 +58,10 @@ def vectors():
     current = cbor.encode([2, legacy_declaration(16), new_bind_id])
     digest = hashlib.sha256(b"ns.node.runtime.declaration.v2\0" + current).digest()
     receipt = signed(cbor.encode([1, 16, digest]), operation, 26, 140, True)
+    def declaration(seq, nonce, sent_at, *, long=True):
+        payload = cbor.encode([2, legacy_declaration(seq, long=long), old_bind_id])
+        return signed(payload, operation, nonce, sent_at)
+
     return [
         [("name", "same-fence-lapsed-rebind"),
          *bind_pair("initial", old_bind_id, 21, 100),
@@ -65,6 +71,13 @@ def vectors():
          ("delayed_declaration", signed(delayed, operation, 25, 125)),
          ("current_declaration", signed(current, operation, 26, 140)),
          ("receipt", receipt)],
+        [("name", "same-bind-withdrawal"),
+         *bind_pair("initial", old_bind_id, 32, 100),
+         ("enable", declaration(30, 33, 101)),
+         ("withdraw", declaration(32, 34, 104, long=False)),
+         ("late_enable", declaration(31, 35, 103)),
+         ("same_sequence_conflict", declaration(32, 36, 104)),
+         ("retry_withdraw", declaration(32, 37, 106, long=False))],
         *[
             [("name", name), ("malformed", signed(raw, operation, 27, 140))]
             for name, raw in [

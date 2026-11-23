@@ -11,11 +11,13 @@ use nsshared_control::{
     },
     account::control::{
         ExchangeError, NODE_RUNTIME_DECLARE_V2, PendingRequest, RuntimeDeclarationRequestV2,
-        SERVICE_CONTROL, UnaryReply, validate_unary_reply,
+        RuntimeDeclarationUpdate, SERVICE_CONTROL, UnaryReply, validate_unary_reply,
     },
     account::node::{MembershipIdentityVersion, NodeBinding, RecordGeneration},
     account::publication::SignedSourceBinding,
-    service::{MessageBody, RuntimeBindResultV2},
+    service::{
+        LONG_LEASE_CAPABILITY, LONG_MAX_LEASE_MS, MAX_LEASE_MS, MessageBody, RuntimeBindResultV2,
+    },
 };
 use nsshared_identity::keys::IdentityKey;
 use nsshared_testkit::hex::unhex;
@@ -719,10 +721,7 @@ fn bind_scoped_declaration_rejects_invalid_evidence_and_shape() {
         now_seconds: 140,
         previous_acceptance_seconds: None,
     };
-    for vector in vectors
-        .iter()
-        .filter(|v| v.name() != "same-fence-lapsed-rebind")
-    {
+    for vector in vectors.iter().filter(|v| v.opt("malformed").is_some()) {
         let envelope = BootstrapEnvelope::decode(&vector.hex("malformed")).unwrap();
         assert!(
             RuntimeDeclarationRequestV2::from_envelope(&envelope, &expected, &context()).is_err(),
@@ -730,4 +729,74 @@ fn bind_scoped_declaration_rejects_invalid_evidence_and_shape() {
             vector.name()
         );
     }
+}
+
+#[test]
+fn late_signed_declaration_keeps_a_withdrawn_bind_short() {
+    let vectors = nsshared_testkit::vectors!("account/control/runtime-declaration");
+    let vector = vectors
+        .iter()
+        .find(|v| v.name() == "same-bind-withdrawal")
+        .unwrap();
+    let (_, bind) = validated_bind(
+        &vector.hex("initial_request"),
+        &vector.hex("initial_reply"),
+        100,
+    );
+    let node_pins = pins(identity(1));
+    let expected = EnvelopeExpectation {
+        pins: &node_pins,
+        direction: EnvelopeDirection::Request,
+        recipient: identity(2),
+        kind: NODE_RUNTIME_DECLARE_V2,
+        now_seconds: 106,
+        previous_acceptance_seconds: None,
+    };
+    let mut state = (None, MAX_LEASE_MS);
+    let apply = |state: &mut (Option<RuntimeDeclarationAccepted>, u64), name| {
+        let envelope = BootstrapEnvelope::decode(&vector.hex(name)).unwrap();
+        let request =
+            RuntimeDeclarationRequestV2::from_envelope(&envelope, &expected, &context()).unwrap();
+        let update = request.decide_update(bind.bind_id, state.0.as_ref())?;
+        if let RuntimeDeclarationUpdate::Advance(receipt) = &update {
+            state.1 = if request
+                .declaration
+                .capabilities
+                .iter()
+                .any(|capability| capability == LONG_LEASE_CAPABILITY)
+            {
+                LONG_MAX_LEASE_MS
+            } else {
+                MAX_LEASE_MS
+            };
+            state.0 = Some(receipt.clone());
+        }
+        Ok::<_, ExchangeError>(update)
+    };
+    assert!(matches!(
+        apply(&mut state, "enable").unwrap(),
+        RuntimeDeclarationUpdate::Advance(_)
+    ));
+    assert_eq!(state.1, LONG_MAX_LEASE_MS);
+    assert!(matches!(
+        apply(&mut state, "withdraw").unwrap(),
+        RuntimeDeclarationUpdate::Advance(_)
+    ));
+    let withdrawn = state.clone();
+    assert_eq!(withdrawn.1, MAX_LEASE_MS);
+    for name in ["late_enable", "same_sequence_conflict"] {
+        assert!(
+            matches!(
+                apply(&mut state, name),
+                Err(ExchangeError::DeclarationOrder)
+            ),
+            "{name} must preserve the withdrawn bind at the short bound"
+        );
+        assert_eq!(state, withdrawn);
+    }
+    assert_eq!(
+        apply(&mut state, "retry_withdraw").unwrap(),
+        RuntimeDeclarationUpdate::Retry
+    );
+    assert_eq!(state, withdrawn);
 }

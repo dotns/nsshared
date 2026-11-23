@@ -82,7 +82,7 @@ pub use registration_recovery::{
 
 pub use runtime_declaration::{
     MAX_RUNTIME_DECLARATION_BYTES, RuntimeDeclarationAccepted, RuntimeDeclarationRequest,
-    RuntimeDeclarationRequestV2, runtime_declaration_digest, validate_runtime_bind_id,
+    RuntimeDeclarationRequestV2, RuntimeDeclarationUpdate, runtime_declaration_digest,
 };
 
 pub use node_record_report::{

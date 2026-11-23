@@ -230,7 +230,7 @@ impl RuntimeDeclarationRequestV2 {
     }
 
     /// Authenticates the signed declaration and its nested source witness.
-    /// Use [`Self::validate_current_bind`] under the admission writer lock.
+    /// Use [`Self::decide_update`] under the admission writer lock.
     /// # Errors
     /// Refuses carrier, source, context and encoding mismatches.
     pub fn from_envelope(
@@ -249,19 +249,41 @@ impl RuntimeDeclarationRequestV2 {
     /// # Errors
     /// Refuses a zero or different bind ID.
     pub fn validate_current_bind(&self, current_bind_id: Id) -> Result<(), ExchangeError> {
-        validate_runtime_bind_id(self.bind_id, current_bind_id)
+        if self.bind_id == [0; 16] || self.bind_id != current_bind_id {
+            return Err(ExchangeError::Binding);
+        }
+        Ok(())
+    }
+
+    /// Compares an authenticated declaration with the committed state of the same live bind.
+    /// The caller selects the bind and its last accepted v2 receipt under the admission writer.
+    /// On advance, commit the receipt and the capability decision atomically.
+    /// # Errors
+    /// Refuses a bind mismatch, an invalid request, or a stale or conflicting sequence.
+    pub fn decide_update(
+        &self,
+        current_bind_id: Id,
+        previous: Option<&RuntimeDeclarationAccepted>,
+    ) -> Result<RuntimeDeclarationUpdate, ExchangeError> {
+        self.validate_current_bind(current_bind_id)?;
+        let accepted = RuntimeDeclarationAccepted::for_request_v2(self)?;
+        match previous {
+            Some(previous) if *previous == accepted => Ok(RuntimeDeclarationUpdate::Retry),
+            Some(previous) if previous.declaration_seq >= accepted.declaration_seq => {
+                Err(ExchangeError::DeclarationOrder)
+            }
+            _ => Ok(RuntimeDeclarationUpdate::Advance(accepted)),
+        }
     }
 }
 
-/// Checks signed bind evidence for a declaration or runtime authentication.
-/// The caller selects the live bind from current authenticated runtime custody.
-/// # Errors
-/// Returns [`ExchangeError::Binding`] for a zero or different bind ID.
-pub fn validate_runtime_bind_id(bind_id: Id, current_bind_id: Id) -> Result<(), ExchangeError> {
-    if bind_id == [0; 16] || bind_id != current_bind_id {
-        return Err(ExchangeError::Binding);
-    }
-    Ok(())
+/// Decision for an authenticated, bind-scoped runtime declaration.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum RuntimeDeclarationUpdate {
+    /// Commit this receipt with the new capability snapshot.
+    Advance(RuntimeDeclarationAccepted),
+    /// Return the existing receipt without applying any capability update.
+    Retry,
 }
 
 /// SHA-256 over the fixed ASCII domain, a zero byte and the complete canonical request.
