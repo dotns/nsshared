@@ -13,18 +13,19 @@ pub mod cbor;
 pub mod contract {
     pub use nsshared_control::service::{
         BackendHost, CAPABILITY, ContractError, Declaration, Digest, Id, Identity, LOCAL_SCHEMA,
-        ListenerIntent, MAX_LEASE_MS, PortMode, Protocols, REFRESH_MS, ReportContent, SCHEMA,
-        ServiceRef, domain_digest, next_revision, snapshot_digest,
+        LONG_MAX_LEASE_MS, ListenerIntent, MAX_LEASE_MS, PortMode, Protocols, REFRESH_MS,
+        RUNTIME_HEARTBEAT_MS, ReportContent, SCHEMA, ServiceRef, domain_digest, next_revision,
+        snapshot_digest,
     };
 }
 
 /// Strongly typed service-control messages. The raw CBOR value is private.
 pub mod message {
     pub use nsshared_control::service::{
-        LeaseAcquire, LeaseResult, Message, MessageBody, MessageKind, PUBLISHER_NOT_READY,
-        PortProposal, PortResult, PublisherNotReady, ReadyProof, ReportAccepted, ReportBinding,
-        ReportReplace, RuntimeBind, RuntimeFloorResult, SUCCESSOR_HEAD_CAPABILITY, ServiceLeaseRef,
-        SnapshotAck, SnapshotPush,
+        LONG_LEASE_CAPABILITY, LeaseAcquire, LeaseResult, Message, MessageBody, MessageKind,
+        PUBLISHER_NOT_READY, PortProposal, PortResult, PublisherNotReady, ReadyProof,
+        ReportAccepted, ReportBinding, ReportReplace, RuntimeBind, RuntimeFloorResult,
+        SUCCESSOR_HEAD_CAPABILITY, ServiceLeaseRef, SnapshotAck, SnapshotPush,
     };
 }
 

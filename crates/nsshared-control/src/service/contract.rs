@@ -7,14 +7,20 @@ use nsshared_codec::cbor::value::{Value, ValueError, decode_canonical, encode_ca
 
 mod body;
 
+pub(super) const LEASE_BOUND_FIELD: &str = "max_lease_ms";
+
 /// Capability exchanged before M6 messages.
 pub const CAPABILITY: &str = "service_control.v1";
 /// Wire schema number.
 pub const SCHEMA: u64 = 1;
 /// Local persistent-state schema identifier.
 pub const LOCAL_SCHEMA: &str = "ns.service-control.v1";
-/// Maximum service use lease in milliseconds.
+/// Maximum Service use and runtime lease without long lease support, in milliseconds.
 pub const MAX_LEASE_MS: u64 = 30_000;
+/// Maximum Service use and runtime lease with long lease support, in milliseconds.
+pub const LONG_MAX_LEASE_MS: u64 = 120_000;
+/// Nominal Service runtime heartbeat interval in milliseconds.
+pub const RUNTIME_HEARTBEAT_MS: u64 = 10_000;
 /// Nominal lease renewal interval in milliseconds.
 pub const REFRESH_MS: u64 = 10_000;
 
@@ -804,6 +810,13 @@ pub(crate) fn field<'a>(
     map.iter()
         .find_map(|(key, value)| (key == name).then_some(value))
         .ok_or(ContractError::InvalidField)
+}
+pub(super) fn lease_request_bound(fields: &[(String, Value)]) -> Result<u64, ContractError> {
+    match field(fields, LEASE_BOUND_FIELD).ok() {
+        None => Ok(MAX_LEASE_MS),
+        Some(Value::UInt(LONG_MAX_LEASE_MS)) => Ok(LONG_MAX_LEASE_MS),
+        Some(_) => Err(ContractError::InvalidField),
+    }
 }
 pub(crate) fn exact_map<'a>(
     value: &'a Value,

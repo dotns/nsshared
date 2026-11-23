@@ -2,18 +2,19 @@
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use ed25519_dalek::Signer as _;
 use nsshared_control::service::{
-    Grant, LeaseAcquire, Message, MessageBody, Protocols, PublisherIncarnation, PublisherNotReady,
-    PublisherState, Resource, Route, ServiceLeaseRef, ServiceRef, Snapshot, SnapshotPush,
+    Grant, LeaseAcquire, MAX_LEASE_MS, Message, MessageBody, Protocols, PublisherIncarnation,
+    PublisherNotReady, PublisherState, Resource, Route, ServiceLeaseRef, ServiceRef, Snapshot,
+    SnapshotPush,
 };
 use nsshared_control::{
     account::control::BootstrapEnvelope, account::control::EnvelopeDirection,
     account::control::EnvelopeExpectation, account::control::EnvelopePins,
     account::control::PendingRequest, account::control::SERVICE_CONTROL,
-    account::control::ServiceControlBinding, account::control::StreamExpectation,
-    account::control::UnaryReply, account::control::carried_successor,
-    account::control::validate_reverse_result, account::control::validate_stream_event,
-    account::control::validate_unary_reply, account::control::validate_unary_request,
-    account::publication::PublicationSubscriptionRequest,
+    account::control::ServiceControlBinding, account::control::ServiceControlError,
+    account::control::StreamExpectation, account::control::UnaryReply,
+    account::control::carried_successor, account::control::validate_reverse_result,
+    account::control::validate_stream_event, account::control::validate_unary_reply,
+    account::control::validate_unary_request, account::publication::PublicationSubscriptionRequest,
 };
 use nsshared_identity::keys::{IdentityKey, IdentitySecret};
 use proptest::prelude::*;
@@ -70,8 +71,25 @@ fn check_carried(
 
 #[test]
 fn contribution_network_sessions() {
+    check_vectors(|name| !name.starts_with("lease-bound-"));
+}
+
+#[test]
+fn signed_lease_request_bounds() {
+    check_vectors(|name| name.starts_with("lease-bound-request-"));
+}
+
+#[test]
+fn signed_lease_reply_bounds() {
+    check_vectors(|name| name.starts_with("lease-bound-reply-"));
+}
+
+fn check_vectors(select: impl Fn(&str) -> bool) {
     let vectors = nsshared_testkit::vectors!("account/control/service-control");
     for v in &vectors {
+        if !select(v.name()) {
+            continue;
+        }
         let node = IdentityKey::from_bytes(&v.hex_array("node")).unwrap();
         let authority = IdentityKey::from_bytes(&v.hex_array("authority")).unwrap();
         let node_pins = EnvelopePins::intersect(&[v.get("node_pin").into()], &[]).unwrap();
@@ -110,6 +128,10 @@ fn contribution_network_sessions() {
                     .ok()
                     .and_then(|e| validate_unary_request(&e, &request_expected).ok());
                 assert_eq!(result.is_some(), accepted, "{}: {result:?}", v.name());
+                if let Some(message) = result {
+                    let envelope = BootstrapEnvelope::decode(&bytes).unwrap();
+                    assert_eq!(message.encode().unwrap(), envelope.payload, "{}", v.name());
+                }
             }
             "reply" => {
                 let request = BootstrapEnvelope::decode(&v.hex("request")).unwrap();
@@ -124,6 +146,13 @@ fn contribution_network_sessions() {
                 let envelope = BootstrapEnvelope::decode(&bytes).unwrap();
                 let result = validate_unary_reply(&envelope, &expected, &pending);
                 assert_eq!(result.is_ok(), accepted, "{}: {result:?}", v.name());
+                if v.opt("over_bound") == Some("yes") {
+                    assert!(
+                        matches!(result, Err(ServiceControlError::LeaseBound)),
+                        "{}",
+                        v.name()
+                    );
+                }
                 if let Ok(reply) = result {
                     let binding = session_binding(pending.message());
                     let stream = StreamExpectation {
@@ -336,6 +365,7 @@ fn acquire(revision: u64) -> Message {
         request_id: [7; 16],
         session_seq: Some(3),
         body: MessageBody::LeaseAcquire(LeaseAcquire {
+            max_lease_ms: MAX_LEASE_MS,
             consumer_seq: 1,
             snapshot_revision: revision,
             snapshot_digest: [8; 32],
