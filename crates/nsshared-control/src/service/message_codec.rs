@@ -8,7 +8,7 @@ use super::contract::{
 use super::message::{
     LeaseAcquire, LeaseResult, Message, MessageBody, MessageKind, PUBLISHER_NOT_READY, PortResult,
     PublisherNotReady, ReadyProof, ReportAccepted, ReportBinding, ReportReplace, RuntimeBind,
-    RuntimeFloorResult, ServiceLeaseRef, SnapshotAck, SnapshotPush,
+    RuntimeBindResultV2, RuntimeFloorResult, ServiceLeaseRef, SnapshotAck, SnapshotPush,
 };
 use super::snapshot::{PublisherIncarnation, Snapshot, proposal_from_value, proposal_value};
 use nsshared_codec::cbor::value::{Value, encode_canonical};
@@ -67,7 +67,7 @@ impl MessageBody {
                 ("active", Value::Bool(body.active)),
                 ("authority_epoch", Value::UInt(body.authority_epoch)),
             ]),
-            Self::RuntimeBind(body) => map(vec![
+            Self::RuntimeBind(body) | Self::RuntimeBindV2(body) => map(vec![
                 ("recovery", Value::Bool(body.recovery)),
                 ("observed_generation", option_uint(body.observed_generation)),
                 (
@@ -77,6 +77,10 @@ impl MessageBody {
                 ("owner_recovery", Value::Bool(body.owner_recovery)),
             ]),
             Self::RuntimeBindResult(epoch) => map(vec![("authority_epoch", Value::UInt(*epoch))]),
+            Self::RuntimeBindResultV2(body) => map(vec![
+                ("authority_epoch", Value::UInt(body.authority_epoch)),
+                ("bind_id", bytes(body.bind_id)),
+            ]),
             Self::SessionOpenResult(seq) => map(vec![("session_seq", Value::UInt(*seq))]),
             Self::ReportReplace(body) => {
                 let (content, digest) = body.report.canonical()?;
@@ -143,15 +147,26 @@ impl MessageBody {
                 active: boolean(field(fields, "active")?)?,
                 authority_epoch: unsigned(field(fields, "authority_epoch")?)?,
             }),
-            MessageKind::RuntimeBind => Self::RuntimeBind(RuntimeBind {
-                recovery: boolean(field(fields, "recovery")?)?,
-                observed_generation: optional_uint(field(fields, "observed_generation")?)?,
-                observed_runtime_id: optional_fixed(field(fields, "observed_runtime_id")?)?,
-                owner_recovery: boolean(field(fields, "owner_recovery")?)?,
-            }),
+            MessageKind::RuntimeBind | MessageKind::RuntimeBindV2 => {
+                let bind = RuntimeBind {
+                    recovery: boolean(field(fields, "recovery")?)?,
+                    observed_generation: optional_uint(field(fields, "observed_generation")?)?,
+                    observed_runtime_id: optional_fixed(field(fields, "observed_runtime_id")?)?,
+                    owner_recovery: boolean(field(fields, "owner_recovery")?)?,
+                };
+                if kind == MessageKind::RuntimeBindV2 {
+                    Self::RuntimeBindV2(bind)
+                } else {
+                    Self::RuntimeBind(bind)
+                }
+            }
             MessageKind::RuntimeBindResult => {
                 Self::RuntimeBindResult(unsigned(field(fields, "authority_epoch")?)?)
             }
+            MessageKind::RuntimeBindResultV2 => Self::RuntimeBindResultV2(RuntimeBindResultV2 {
+                authority_epoch: unsigned(field(fields, "authority_epoch")?)?,
+                bind_id: fixed(field(fields, "bind_id")?)?,
+            }),
             MessageKind::SessionOpen => Self::SessionOpen,
             MessageKind::SessionOpenResult => {
                 Self::SessionOpenResult(unsigned(field(fields, "session_seq")?)?)

@@ -242,7 +242,10 @@ impl Envelope {
 
     pub(super) fn validate(&self) -> Result<(), ContractError> {
         let floor = matches!(self.kind.as_str(), "runtime.floor" | "runtime.floor.result");
-        let bootstrap = matches!(self.kind.as_str(), "runtime.floor" | "runtime.bind");
+        let bootstrap = matches!(
+            self.kind.as_str(),
+            "runtime.floor" | "runtime.bind" | "runtime.bind.v2"
+        );
         if self.kind.is_empty()
             || self.kind.len() > 64
             || !self.kind.is_ascii()

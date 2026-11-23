@@ -15,6 +15,8 @@ pub const PUBLISHER_NOT_READY: &str = "publisher-not-ready";
 pub const SUCCESSOR_HEAD_CAPABILITY: &str = "service_successor_head.v1";
 /// The authenticated runtime supports long Service grants and runtime leases.
 pub const LONG_LEASE_CAPABILITY: &str = "service_lease_long.v1";
+/// The decoding authority supports bind-instance evidence for long Service leases.
+pub const RUNTIME_BIND_V2_CAPABILITY: &str = "service_runtime_bind.v2";
 
 /// Every message kind in schema 1. Unknown kinds are rejected.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -27,6 +29,10 @@ pub enum MessageKind {
     RuntimeBind,
     /// Return the current authority epoch.
     RuntimeBindResult,
+    /// Bind a runtime and request bind-instance evidence.
+    RuntimeBindV2,
+    /// Return the epoch and bind-instance evidence.
+    RuntimeBindResultV2,
     /// Open a new stream session.
     SessionOpen,
     /// Confirm a stream session.
@@ -74,6 +80,8 @@ impl MessageKind {
             Self::RuntimeFloorResult => "runtime.floor.result",
             Self::RuntimeBind => "runtime.bind",
             Self::RuntimeBindResult => "runtime.bind.result",
+            Self::RuntimeBindV2 => "runtime.bind.v2",
+            Self::RuntimeBindResultV2 => "runtime.bind.result.v2",
             Self::SessionOpen => "session.open",
             Self::SessionOpenResult => "session.open.result",
             Self::ReportHead => "report.head",
@@ -105,6 +113,8 @@ impl TryFrom<&str> for MessageKind {
             "runtime.floor.result" => Self::RuntimeFloorResult,
             "runtime.bind" => Self::RuntimeBind,
             "runtime.bind.result" => Self::RuntimeBindResult,
+            "runtime.bind.v2" => Self::RuntimeBindV2,
+            "runtime.bind.result.v2" => Self::RuntimeBindResultV2,
             "session.open" => Self::SessionOpen,
             "session.open.result" => Self::SessionOpenResult,
             "report.head" => Self::ReportHead,
@@ -139,6 +149,15 @@ pub struct RuntimeBind {
     pub observed_runtime_id: Option<Id>,
     /// Explicit local-owner recovery approval; never implied by floor alone.
     pub owner_recovery: bool,
+}
+
+/// Current authority epoch and NSD-issued evidence of the exact committed bind.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RuntimeBindResultV2 {
+    /// Positive epoch, equal to the response header.
+    pub authority_epoch: u64,
+    /// Nonzero identifier unique to this bind instance.
+    pub bind_id: Id,
 }
 
 /// Read-only server runtime floor.
@@ -356,6 +375,10 @@ pub enum MessageBody {
     RuntimeBind(RuntimeBind),
     /// Bind response current epoch.
     RuntimeBindResult(u64),
+    /// Versioned runtime bind request with the existing recovery proof.
+    RuntimeBindV2(RuntimeBind),
+    /// Versioned bind reply identifying the committed bind instance.
+    RuntimeBindResultV2(RuntimeBindResultV2),
     /// Empty session-open request; sequence is in the envelope.
     SessionOpen,
     /// Confirmed session sequence.
@@ -405,6 +428,8 @@ impl MessageBody {
             Self::RuntimeFloorResult(_) => MessageKind::RuntimeFloorResult,
             Self::RuntimeBind(_) => MessageKind::RuntimeBind,
             Self::RuntimeBindResult(_) => MessageKind::RuntimeBindResult,
+            Self::RuntimeBindV2(_) => MessageKind::RuntimeBindV2,
+            Self::RuntimeBindResultV2(_) => MessageKind::RuntimeBindResultV2,
             Self::SessionOpen => MessageKind::SessionOpen,
             Self::SessionOpenResult(_) => MessageKind::SessionOpenResult,
             Self::ReportHead => MessageKind::ReportHead,
