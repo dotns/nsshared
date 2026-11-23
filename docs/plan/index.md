@@ -224,3 +224,5 @@ Each plan is a single line linking to its detail file. All detailed information 
 - [x] [**20261123-0823-service-lease-long Long Service leases**](20261123-0823-service-lease-long.md) `2026-11-23`
 
 - [x] [**20261123-0841-bind-lease-request-ceiling Bind the Service lease ceiling to each request**](20261123-0841-bind-lease-request-ceiling.md) `2026-11-23`
+
+- [x] [**20261123-1457-bind-instance-evidence Bind-instance evidence for long Service leases**](20261123-1457-bind-instance-evidence.md) `2026-11-23`

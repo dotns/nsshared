@@ -122,6 +122,7 @@ fn validate_request_body(message: &Message) -> Result<(), ServiceControlError> {
     require(match &message.body {
         MessageBody::RuntimeFloor
         | MessageBody::RuntimeBind(_)
+        | MessageBody::RuntimeBindV2(_)
         | MessageBody::SessionOpen
         | MessageBody::ReportHead
         | MessageBody::ReportReplace(_)
@@ -233,7 +234,7 @@ pub fn validate_unary_reply(
     require(same_context(request, &reply))?;
     let bootstrap = matches!(
         request.body,
-        MessageBody::RuntimeFloor | MessageBody::RuntimeBind(_)
+        MessageBody::RuntimeFloor | MessageBody::RuntimeBind(_) | MessageBody::RuntimeBindV2(_)
     );
     if !bootstrap {
         require(request.authority_epoch == reply.authority_epoch)?;
@@ -338,6 +339,9 @@ fn validate_pair(request: &Message, reply: &Message) -> Result<(), ServiceContro
         }
         (MessageBody::RuntimeBind(_), MessageBody::RuntimeBindResult(epoch)) => {
             *epoch > 0 && reply.authority_epoch == Some(*epoch)
+        }
+        (MessageBody::RuntimeBindV2(_), MessageBody::RuntimeBindResultV2(body)) => {
+            body.authority_epoch > 0 && reply.authority_epoch == Some(body.authority_epoch)
         }
         (MessageBody::SessionOpen, MessageBody::SessionOpenResult(seq)) => {
             Some(*seq) == request.session_seq

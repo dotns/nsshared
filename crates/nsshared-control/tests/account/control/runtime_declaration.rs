@@ -9,8 +9,13 @@ use nsshared_control::{
         NodeRuntimeFence, RegistrationCondition, RuntimeDeclarationAccepted,
         RuntimeDeclarationRequest, runtime_declaration_digest,
     },
+    account::control::{
+        ExchangeError, NODE_RUNTIME_DECLARE_V2, PendingRequest, RuntimeDeclarationRequestV2,
+        SERVICE_CONTROL, UnaryReply, validate_unary_reply,
+    },
     account::node::{MembershipIdentityVersion, NodeBinding, RecordGeneration},
     account::publication::SignedSourceBinding,
+    service::{MessageBody, RuntimeBindResultV2},
 };
 use nsshared_identity::keys::IdentityKey;
 use nsshared_testkit::hex::unhex;
@@ -580,4 +585,149 @@ fn runtime_declaration_signed_envelope_authentication_and_correlation() {
     source.payload = corrupted.canonical().unwrap();
     sign(&mut source, 1);
     assert!(!validate(&source, false, 100, None));
+}
+
+fn validated_bind(
+    request: &[u8],
+    response: &[u8],
+    now_seconds: u64,
+) -> (nsshared_control::service::Message, RuntimeBindResultV2) {
+    let request = BootstrapEnvelope::decode(request).unwrap();
+    let response = BootstrapEnvelope::decode(response).unwrap();
+    let node_pins = pins(identity(1));
+    let authority_pins = pins(identity(2));
+    let request_expected = EnvelopeExpectation {
+        pins: &node_pins,
+        direction: EnvelopeDirection::Request,
+        recipient: identity(2),
+        kind: SERVICE_CONTROL,
+        now_seconds,
+        previous_acceptance_seconds: None,
+    };
+    let response_expected = EnvelopeExpectation {
+        pins: &authority_pins,
+        direction: EnvelopeDirection::Response,
+        recipient: identity(1),
+        ..request_expected
+    };
+    let pending = PendingRequest::from_envelope(&request, &request_expected).unwrap();
+    let UnaryReply::Message(reply) =
+        validate_unary_reply(&response, &response_expected, &pending).unwrap()
+    else {
+        panic!("expected a successful bind")
+    };
+    let MessageBody::RuntimeBindResultV2(bind) = reply.body else {
+        panic!("expected a version-2 bind")
+    };
+    (pending.message().clone(), bind)
+}
+
+#[test]
+fn delayed_declaration_cannot_admit_a_lapsed_same_fence_rebind() {
+    let vectors = nsshared_testkit::vectors!("account/control/runtime-declaration");
+    let vector = vectors
+        .iter()
+        .find(|v| v.name() == "same-fence-lapsed-rebind")
+        .unwrap();
+    let (initial, first) = validated_bind(
+        &vector.hex("initial_request"),
+        &vector.hex("initial_reply"),
+        100,
+    );
+    let (retry, live_retry) = validated_bind(
+        &vector.hex("live_retry_request"),
+        &vector.hex("live_retry_reply"),
+        105,
+    );
+    let (replacement, rebind) = validated_bind(
+        &vector.hex("replacement_request"),
+        &vector.hex("replacement_reply"),
+        140,
+    );
+    assert_eq!(retry, initial);
+    assert_eq!(live_retry, first);
+    assert_eq!(replacement, initial);
+    assert_eq!(rebind.authority_epoch, first.authority_epoch);
+    assert_ne!(rebind.bind_id, first.bind_id);
+
+    let node_pins = pins(identity(1));
+    let authority_pins = pins(identity(2));
+    let request_expected = EnvelopeExpectation {
+        pins: &node_pins,
+        direction: EnvelopeDirection::Request,
+        recipient: identity(2),
+        kind: NODE_RUNTIME_DECLARE_V2,
+        now_seconds: 140,
+        previous_acceptance_seconds: None,
+    };
+    let response_expected = EnvelopeExpectation {
+        pins: &authority_pins,
+        direction: EnvelopeDirection::Response,
+        recipient: identity(1),
+        ..request_expected
+    };
+    let decode = |name| {
+        let envelope = BootstrapEnvelope::decode(&vector.hex(name)).unwrap();
+        let request =
+            RuntimeDeclarationRequestV2::from_envelope(&envelope, &request_expected, &context())
+                .unwrap();
+        assert_eq!(request.canonical().unwrap(), envelope.payload);
+        request
+    };
+    let earlier = decode("earlier_declaration");
+    earlier.validate_current_bind(first.bind_id).unwrap();
+    let delayed = decode("delayed_declaration");
+    assert!(delayed.declaration.declaration_seq > earlier.declaration.declaration_seq);
+    delayed.validate_current_bind(first.bind_id).unwrap();
+    assert!(matches!(
+        delayed.validate_current_bind(rebind.bind_id),
+        Err(ExchangeError::Binding)
+    ));
+    let current = decode("current_declaration");
+    assert_eq!(delayed.declaration, current.declaration);
+    current.validate_current_bind(rebind.bind_id).unwrap();
+
+    let receipt = BootstrapEnvelope::decode(&vector.hex("receipt")).unwrap();
+    let accepted = RuntimeDeclarationAccepted::from_envelope_v2(
+        &receipt,
+        &response_expected,
+        &current,
+        [26; 16],
+    )
+    .unwrap();
+    assert_eq!(accepted.canonical().unwrap(), receipt.payload);
+    assert!(
+        RuntimeDeclarationAccepted::from_envelope_v2(
+            &receipt,
+            &response_expected,
+            &delayed,
+            [26; 16]
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn bind_scoped_declaration_rejects_invalid_evidence_and_shape() {
+    let vectors = nsshared_testkit::vectors!("account/control/runtime-declaration");
+    let node_pins = pins(identity(1));
+    let expected = EnvelopeExpectation {
+        pins: &node_pins,
+        direction: EnvelopeDirection::Request,
+        recipient: identity(2),
+        kind: NODE_RUNTIME_DECLARE_V2,
+        now_seconds: 140,
+        previous_acceptance_seconds: None,
+    };
+    for vector in vectors
+        .iter()
+        .filter(|v| v.name() != "same-fence-lapsed-rebind")
+    {
+        let envelope = BootstrapEnvelope::decode(&vector.hex("malformed")).unwrap();
+        assert!(
+            RuntimeDeclarationRequestV2::from_envelope(&envelope, &expected, &context()).is_err(),
+            "{}",
+            vector.name()
+        );
+    }
 }

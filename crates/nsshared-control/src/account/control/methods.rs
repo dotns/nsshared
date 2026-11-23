@@ -23,6 +23,8 @@ pub const MACHINE_HEARTBEAT: &str = "machine.heartbeat";
 pub const NODE_POSTURE: &str = "node.posture";
 /// Signed ordinary Node complete runtime support declaration operation.
 pub const NODE_RUNTIME_DECLARE: &str = "node.runtime.declare.v1";
+/// Signed complete runtime support declaration scoped to one bind instance.
+pub const NODE_RUNTIME_DECLARE_V2: &str = "node.runtime.declare.v2";
 /// Private signed ordinary root record submission operation.
 pub const NODE_RECORD_REPORT: &str = "node.record.report.v1";
 /// Signed ordinary Node heartbeat operation.

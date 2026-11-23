@@ -6,17 +6,17 @@ use crate::{
         codec::{ensure, reader, require},
         control::{
             BootstrapEnvelope, EnvelopeDirection, EnvelopeExpectation, ExchangeError,
-            MembershipScope, NODE_RUNTIME_DECLARE, NodeReportContext, NodeRuntimeFence,
-            RegistrationCondition,
+            MembershipScope, NODE_RUNTIME_DECLARE, NODE_RUNTIME_DECLARE_V2, NodeReportContext,
+            NodeRuntimeFence, RegistrationCondition,
         },
         node::{
             MAX_CAPABILITIES, MAX_CAPABILITY_BYTES, NodeBinding, enrollment::validate_capabilities,
         },
         publication::{MAX_SOURCE_BYTES, SignedSourceBinding},
     },
-    service::domain_digest,
+    service::{Id, domain_digest},
 };
-use nsshared_codec::cbor::CborWriter;
+use nsshared_codec::cbor::{CborReader, CborWriter};
 use nsshared_identity::realm::RealmId;
 
 /// Inclusive ceiling for the complete canonical declaration request payload.
@@ -153,19 +153,115 @@ impl RuntimeDeclarationRequest {
         expected: &EnvelopeExpectation<'_>,
         context: &NodeReportContext,
     ) -> Result<Self, ExchangeError> {
-        envelope.verify(expected)?;
-        require(
-            envelope.direction == EnvelopeDirection::Request
-                && envelope.kind == NODE_RUNTIME_DECLARE
-                && envelope.signer == context.subject
-                && envelope.recipient == Some(context.authority)
-                && expected.recipient == context.authority
-                && envelope.nonce != [0; 16],
-        )?;
+        authenticate_request(envelope, expected, context, NODE_RUNTIME_DECLARE)?;
         let request = Self::decode(&envelope.payload)?;
         request.validate_context(context)?;
         Ok(request)
     }
+}
+
+fn authenticate_request(
+    envelope: &BootstrapEnvelope,
+    expected: &EnvelopeExpectation<'_>,
+    context: &NodeReportContext,
+    operation: &str,
+) -> Result<(), ExchangeError> {
+    envelope.verify(expected)?;
+    require(
+        envelope.direction == EnvelopeDirection::Request
+            && envelope.kind == operation
+            && envelope.signer == context.subject
+            && envelope.recipient == Some(context.authority)
+            && expected.recipient == context.authority
+            && envelope.nonce != [0; 16],
+    )?;
+    Ok(())
+}
+
+/// Complete runtime support declaration for one NSD-issued bind instance.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RuntimeDeclarationRequestV2 {
+    /// Canonical legacy declaration with the full custody and capability snapshot.
+    pub declaration: RuntimeDeclarationRequest,
+    /// Nonzero evidence returned by the accepted version-2 bind.
+    pub bind_id: Id,
+}
+
+impl RuntimeDeclarationRequestV2 {
+    /// Encodes exactly `[2, declaration_v1_bytes, bind_id]`.
+    /// # Errors
+    /// Refuses an invalid declaration, zero bind ID or oversized request.
+    pub fn canonical(&self) -> Result<Vec<u8>, ExchangeError> {
+        require(self.bind_id != [0; 16])?;
+        let declaration = self.declaration.canonical()?;
+        let mut out = CborWriter::default();
+        out.array(3)
+            .uint(2)
+            .bytes(&declaration)
+            .bytes(&self.bind_id);
+        let bytes = out.into_bytes();
+        ensure(
+            bytes.len() <= MAX_RUNTIME_DECLARATION_BYTES,
+            AccountError::Bounds,
+        )?;
+        Ok(bytes)
+    }
+
+    /// Decodes an exact canonical version-2 tuple and its enclosed declaration.
+    /// # Errors
+    /// Refuses wrong versions, arity, malformed bytes, bind ID or bounds.
+    pub fn decode(bytes: &[u8]) -> Result<Self, ExchangeError> {
+        let mut input =
+            CborReader::new(bytes, MAX_RUNTIME_DECLARATION_BYTES).map_err(AccountError::from)?;
+        input.array(3).map_err(AccountError::from)?;
+        require(input.uint().map_err(AccountError::from)? == 2)?;
+        let declaration = RuntimeDeclarationRequest::decode(
+            input
+                .bytes_up_to(MAX_RUNTIME_DECLARATION_BYTES)
+                .map_err(AccountError::from)?,
+        )?;
+        let bind_id = input.fixed_bytes().map_err(AccountError::from)?;
+        input.finish().map_err(AccountError::from)?;
+        require(bind_id != [0; 16])?;
+        Ok(Self {
+            declaration,
+            bind_id,
+        })
+    }
+
+    /// Authenticates the signed declaration and its nested source witness.
+    /// Use [`Self::validate_current_bind`] under the admission writer lock.
+    /// # Errors
+    /// Refuses carrier, source, context and encoding mismatches.
+    pub fn from_envelope(
+        envelope: &BootstrapEnvelope,
+        expected: &EnvelopeExpectation<'_>,
+        context: &NodeReportContext,
+    ) -> Result<Self, ExchangeError> {
+        authenticate_request(envelope, expected, context, NODE_RUNTIME_DECLARE_V2)?;
+        let request = Self::decode(&envelope.payload)?;
+        request.declaration.validate_context(context)?;
+        Ok(request)
+    }
+
+    /// Compares signed evidence against the current live bind selected by the caller.
+    /// Admission must use the locked bind for the authenticated scope, subject and fence.
+    /// # Errors
+    /// Refuses a zero or different bind ID.
+    pub fn validate_current_bind(&self, current_bind_id: Id) -> Result<(), ExchangeError> {
+        validate_runtime_bind_id(self.bind_id, current_bind_id)
+    }
+}
+
+/// Checks signed bind evidence for a declaration or runtime authentication.
+/// The caller selects the live bind from current authenticated runtime custody.
+/// # Errors
+/// Returns [`ExchangeError::Binding`] for a zero or different bind ID.
+pub fn validate_runtime_bind_id(bind_id: Id, current_bind_id: Id) -> Result<(), ExchangeError> {
+    if bind_id == [0; 16] || bind_id != current_bind_id {
+        return Err(ExchangeError::Binding);
+    }
+    Ok(())
 }
 
 /// SHA-256 over the fixed ASCII domain, a zero byte and the complete canonical request.
@@ -192,6 +288,16 @@ impl RuntimeDeclarationAccepted {
         Ok(Self {
             declaration_seq: request.declaration_seq,
             request_digest: runtime_declaration_digest(&request.canonical()?),
+        })
+    }
+
+    /// Constructs a receipt whose digest covers the signed version-2 bind ID.
+    /// # Errors
+    /// Refuses an invalid request. Admission must be committed separately.
+    pub fn for_request_v2(request: &RuntimeDeclarationRequestV2) -> Result<Self, ExchangeError> {
+        Ok(Self {
+            declaration_seq: request.declaration.declaration_seq,
+            request_digest: domain_digest("ns.node.runtime.declaration.v2", &request.canonical()?),
         })
     }
 
@@ -241,19 +347,58 @@ impl RuntimeDeclarationAccepted {
         pending: &RuntimeDeclarationRequest,
         pending_nonce: [u8; 16],
     ) -> Result<Self, ExchangeError> {
-        envelope.verify(expected)?;
-        require(
-            envelope.direction == EnvelopeDirection::Response
-                && envelope.kind == NODE_RUNTIME_DECLARE
-                && envelope.signer == pending.signed_source.binding.nsd
-                && envelope.recipient == Some(pending.binding.identity)
-                && expected.recipient == pending.binding.identity
-                && pending_nonce != [0; 16]
-                && envelope.nonce == pending_nonce,
+        authenticate_response(
+            envelope,
+            expected,
+            pending,
+            pending_nonce,
+            NODE_RUNTIME_DECLARE,
         )?;
-        pending.signed_source.verify(envelope.signer)?;
         let accepted = Self::decode(&envelope.payload)?;
         accepted.validate_for(pending)?;
         Ok(accepted)
     }
+
+    /// Authenticates and correlates a receipt for the exact pending version-2 request.
+    /// The caller also checks that its current local bind still matches the pending request.
+    /// # Errors
+    /// Refuses carrier, source, nonce, sequence or digest mismatch.
+    pub fn from_envelope_v2(
+        envelope: &BootstrapEnvelope,
+        expected: &EnvelopeExpectation<'_>,
+        pending: &RuntimeDeclarationRequestV2,
+        pending_nonce: [u8; 16],
+    ) -> Result<Self, ExchangeError> {
+        authenticate_response(
+            envelope,
+            expected,
+            &pending.declaration,
+            pending_nonce,
+            NODE_RUNTIME_DECLARE_V2,
+        )?;
+        let accepted = Self::decode(&envelope.payload)?;
+        require(accepted == Self::for_request_v2(pending)?)?;
+        Ok(accepted)
+    }
+}
+
+fn authenticate_response(
+    envelope: &BootstrapEnvelope,
+    expected: &EnvelopeExpectation<'_>,
+    pending: &RuntimeDeclarationRequest,
+    pending_nonce: [u8; 16],
+    operation: &str,
+) -> Result<(), ExchangeError> {
+    envelope.verify(expected)?;
+    require(
+        envelope.direction == EnvelopeDirection::Response
+            && envelope.kind == operation
+            && envelope.signer == pending.signed_source.binding.nsd
+            && envelope.recipient == Some(pending.binding.identity)
+            && expected.recipient == pending.binding.identity
+            && pending_nonce != [0; 16]
+            && envelope.nonce == pending_nonce,
+    )?;
+    pending.signed_source.verify(envelope.signer)?;
+    Ok(())
 }
