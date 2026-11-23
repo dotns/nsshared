@@ -5,14 +5,14 @@ use nsshared_codec::{
 };
 use nsshared_control::{
     service::BackendHost, service::ContractError, service::Declaration, service::Grant,
-    service::LeaseAcquire, service::LeaseResult, service::ListenerIntent, service::Message,
-    service::MessageBody, service::PortMode, service::PortProposal, service::PortResult,
-    service::Protocols, service::PublisherIncarnation, service::PublisherNotReady,
-    service::PublisherState, service::ReadyProof, service::ReportAccepted, service::ReportBinding,
-    service::ReportContent, service::ReportReplace, service::Resource, service::Route,
-    service::RuntimeBind, service::RuntimeFloorResult, service::ServiceLeaseRef,
-    service::ServiceRef, service::Snapshot, service::SnapshotAck, service::SnapshotPush,
-    service::Withdrawal,
+    service::LeaseAcquire, service::LeaseResult, service::ListenerIntent, service::MAX_LEASE_MS,
+    service::Message, service::MessageBody, service::PortMode, service::PortProposal,
+    service::PortResult, service::Protocols, service::PublisherIncarnation,
+    service::PublisherNotReady, service::PublisherState, service::ReadyProof,
+    service::ReportAccepted, service::ReportBinding, service::ReportContent,
+    service::ReportReplace, service::Resource, service::Route, service::RuntimeBind,
+    service::RuntimeFloorResult, service::ServiceLeaseRef, service::ServiceRef, service::Snapshot,
+    service::SnapshotAck, service::SnapshotPush, service::Withdrawal,
 };
 
 fn reference(service: u8) -> ServiceRef {
@@ -183,6 +183,7 @@ fn cases() -> Vec<MessageBody> {
         intent_digest: proposal.intent_digest,
     };
     let ready = ReadyProof {
+        max_lease_ms: MAX_LEASE_MS,
         proposal: proposal.clone(),
         refresh_seq: 1,
         snapshot_revision: 1,
@@ -242,6 +243,7 @@ fn cases() -> Vec<MessageBody> {
         MessageBody::ListenerReady(ready.clone()),
         MessageBody::LeaseRefresh(ready),
         MessageBody::LeaseAcquire(LeaseAcquire {
+            max_lease_ms: MAX_LEASE_MS,
             consumer_seq: 1,
             snapshot_revision: 1,
             snapshot_digest: [10; 32],
@@ -436,6 +438,7 @@ fn missing_fields_zero_counters_and_cross_scope_are_rejected() {
         }
     }
     let mut ready = message(MessageBody::ListenerReady(ReadyProof {
+        max_lease_ms: MAX_LEASE_MS,
         proposal: proposal(),
         refresh_seq: 0,
         snapshot_revision: 1,
@@ -681,6 +684,30 @@ fn snapshot_v3_distinguishes_publisher_replacement_from_regrant() {
         original.grants[0].policy_digest
     );
     assert_ne!(regrant_digest, replacement_digest);
+}
+
+#[test]
+fn consumer_and_publisher_lease_results_enforce_wire_ceiling() {
+    let vectors = canonical_vectors();
+    for key in ["consumer_result_cbor", "publisher_result_cbor"] {
+        let bytes = nsshared_testkit::hex::unhex(vectors[key].as_str().unwrap());
+        let mut wire = decode_canonical(&bytes).unwrap();
+        for remaining_ms in [30_000, 120_000] {
+            *named(named(&mut wire, "body"), "remaining_ms") = Value::UInt(remaining_ms);
+            let bytes = encode_canonical(&wire).unwrap();
+            let message = Message::decode(&bytes).unwrap();
+            let MessageBody::LeaseResult(lease) = &message.body else {
+                unreachable!()
+            };
+            assert_eq!(lease.remaining_ms, remaining_ms);
+            assert_eq!(message.encode().unwrap(), bytes);
+        }
+        *named(named(&mut wire, "body"), "remaining_ms") = Value::UInt(120_001);
+        assert_eq!(
+            Message::decode(&encode_canonical(&wire).unwrap()),
+            Err(ContractError::InvalidField)
+        );
+    }
 }
 
 #[test]
@@ -1011,6 +1038,7 @@ fn snapshot_v3_wire_requires_a_grant_for_a_waiting_route() {
 fn consumer_success_wire_requires_a_bound_nonzero_publisher_incarnation() {
     let mut value = decode_canonical(
         &message(MessageBody::LeaseAcquire(LeaseAcquire {
+            max_lease_ms: MAX_LEASE_MS,
             consumer_seq: 1,
             snapshot_revision: 1,
             snapshot_digest: [10; 32],

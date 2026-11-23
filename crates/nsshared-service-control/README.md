@@ -60,7 +60,10 @@ A successful consumer `lease.result` requires the same incarnation map and
 the exact consumer sequence, snapshot revision and snapshot digest. The result
 envelope continues to bind the consumer runtime. Publisher results and negative
 lease results omit the incarnation field. `lease.acquire`, `listener.ready`
-and `lease.refresh` retain their body shapes. The signed
+and `lease.refresh` optionally carry a signed `max_lease_ms` of 120,000.
+Omission retains the legacy bytes and a 30,000 ms ceiling. See the
+[long Service lease contract](../../docs/spec/account/control.md#long-service-leases).
+The signed
 `publisher-not-ready` error for a current acquire indicates an authorized
 successor awaiting confirmation and calls for snapshot refresh. Only a
 verified waiting snapshot authorizes holding an opening.

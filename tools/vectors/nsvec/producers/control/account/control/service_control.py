@@ -51,6 +51,29 @@ def vectors():
              request=envelope(raw_request, False, nonce=nonce), outcome="receipt" if empty else "failure" if reply['kind'] == 'error' else "message",
              **dict(fields))
 
+    def lease_bound(request, reply, network):
+        if network != 4:
+            return
+        kind = request['kind']
+        prefix = f'lease-bound-reply-{kind}'
+        long_reply = copy.deepcopy(reply)
+        long_reply['body']['remaining_ms'] = 30001
+        pair(f'{prefix}-above-legacy', request, long_reply, False, fields=[('over_bound', 'yes')])
+        short_reply = copy.deepcopy(reply)
+        short_reply['body']['remaining_ms'] = 30000
+        pair(f'{prefix}-legacy', request, short_reply)
+        long_request = copy.deepcopy(request)
+        long_request['body']['max_lease_ms'] = 120000
+        long_reply['body']['remaining_ms'] = 120000
+        pair(f'{prefix}-long', long_request, long_reply)
+        pair(f'{prefix}-short-with-long-request', long_request, short_reply)
+        prefix = f'lease-bound-request-{kind}'
+        emit(f'{prefix}-valid', 'request', envelope(cbor.encode_value(long_request), False))
+        for name, value in [('short', 30000), ('above-long', 120001), ('null', None)]:
+            invalid = copy.deepcopy(long_request)
+            invalid['body']['max_lease_ms'] = value
+            emit(f'{prefix}-{name}', 'request', envelope(cbor.encode_value(invalid), False), False)
+
     for network in (4, 5):
         binding = [ident(3), ident(network), 1, ident(6), 2, 3, ident(7)]
         subscription = cbor.encode([1, node, [], [], [], ident(10), 1, binding, None])
@@ -65,6 +88,7 @@ def vectors():
         incarnation = dict(runtime_id=ident(14), generation=2)
         lease = message('lease.result', dict(**result, publisher_incarnation=incarnation), network)
         pair(f"lease-{network}", acquire, lease)
+        lease_bound(acquire, lease, network)
         pair(f"lease-retry-{network}", acquire, lease, request_nonce=30+network)
         emit(f'lease-null-reply-{network}', 'reply', envelope(cbor.encode(None), nonce=20+network), False,
              request=envelope(cbor.encode_value(acquire), False, nonce=20+network), outcome='message')
@@ -150,6 +174,7 @@ def vectors():
             publisher = dict(**result); publisher.update(refresh_seq=1, consumer_seq=None, snapshot_revision=None, snapshot_digest=None)
             reply = message('lease.result', publisher, network)
             pair(f'{kind}-{network}', request, reply)
+            lease_bound(request, reply, network)
             bad = copy.deepcopy(reply); bad['body']['refresh_seq'] = 2
             pair(f'{kind}-wrong-sequence-{network}', request, bad, False)
         report_content = cbor.encode_value(dict(scope=[node, ident(3), ident(network)], strict_mode=False, declarations=[]))
