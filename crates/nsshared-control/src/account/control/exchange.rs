@@ -62,6 +62,9 @@ pub enum ExchangeError {
     /// Accepted binding differs in any field.
     #[error("accepted binding mismatch")]
     Binding,
+    /// A runtime capability snapshot is older than the accepted one or reuses its sequence.
+    #[error("runtime declaration sequence is stale or conflicts with the accepted request")]
+    DeclarationOrder,
     /// Accepted profile differs.
     #[error("accepted profile mismatch")]
     Profile,

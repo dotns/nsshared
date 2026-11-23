@@ -23,6 +23,7 @@ from nsvec.producers.control.account.control import node_liveness as control_acc
 from nsvec.producers.control.account.control import node_liveness_refusal as control_account_control_node_liveness_refusal
 from nsvec.producers.control.account.control import node_posture as control_account_control_node_posture
 from nsvec.producers.control.account.control import reports as control_account_control_reports
+from nsvec.producers.control.account.control import runtime_declaration as control_account_control_runtime_declaration
 from nsvec.producers.control.account.control import service_control as control_account_control_service_control
 from nsvec.producers.control.account.edge import anonymous as control_account_edge_anonymous
 from nsvec.producers.control.account.edge import auth as control_account_edge_auth
@@ -90,6 +91,7 @@ PRODUCERS = [
     control_account_control_node_liveness,
     control_account_control_node_liveness_refusal,
     control_account_control_node_posture,
+    control_account_control_runtime_declaration,
     control_account_control_service_control,
     control_account_edge_anonymous,
     control_account_edge_auth,

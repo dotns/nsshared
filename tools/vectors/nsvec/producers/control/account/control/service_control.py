@@ -196,6 +196,23 @@ def vectors():
             pair(f"{kind}-{network}", req, rep)
             err = message('error', dict(code='unauthorized'), network, None)
             pair(f"error-{kind}-{network}", req, err)
+            if kind == 'runtime.bind' and network == 4:
+                bind = dict(req, kind='runtime.bind.v2')
+                bound = dict(rep, kind='runtime.bind.result.v2',
+                             body=dict(authority_epoch=2, bind_id=ident(90)))
+                pair('runtime-bind-v2', bind, bound)
+                pair('runtime-bind-v2-error', bind, err)
+                pair('runtime-bind-v2-legacy-reply', bind, rep, False)
+                pair('runtime-bind-v2-unsolicited-upgrade', req, bound, False)
+                for name, value in [('zero', bytes(16)), ('short', bytes(15)), ('null', None)]:
+                    pair('runtime-bind-v2-id-' + name, bind,
+                         dict(bound, body=dict(authority_epoch=2, bind_id=value)), False)
+                pair('runtime-bind-v2-id-absent', bind, dict(bound, body=repbody), False)
+                pair('runtime-bind-v2-wrong-epoch', bind,
+                     dict(bound, body=dict(authority_epoch=3, bind_id=ident(90))), False)
+                pair('runtime-bind-v2-wrong-request-id', bind,
+                     dict(bound, request_id=ident(8)), False)
+                pair('runtime-bind-v2-wrong-nonce', bind, bound, False, nonce=11)
             if kind == 'runtime.floor':
                 req['runtime_generation'] = req['runtime_id'] = None
                 rep['runtime_generation'] = rep['runtime_id'] = None

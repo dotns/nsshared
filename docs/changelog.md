@@ -1,5 +1,14 @@
 ## 2026-11-23 [feature]
 
+Prepare 0.24.0 with bind-instance evidence for long Service lease admission.
+A versioned signed bind reply supplies a distinct ID for each real bind.
+Only the versioned, sequenced runtime declaration can change long
+admission. It echoes the current bind ID, and an older snapshot cannot
+override a withdrawal. Live same-custody binds reuse their evidence and
+legacy wire formats are preserved.
+
+## 2026-11-23 [feature]
+
 Prepare 0.23.0 with `service_lease_long.v1`. The Service lease reply codec
 accepts up to 120 seconds for consumer and publisher replies. NSD and callers
 enforce the authenticated runtime's bound, with 30 seconds for legacy runtimes.

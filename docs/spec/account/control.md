@@ -1301,6 +1301,7 @@ the inner MessageBody kind are distinct.
 | --- | --- |
 | RuntimeFloor | RuntimeFloorResult |
 | RuntimeBind | RuntimeBindResult |
+| RuntimeBindV2 | RuntimeBindResultV2 |
 | SessionOpen | SessionOpenResult |
 | ReportHead | ReportHeadResult |
 | ReportReplace | ReportAccepted |
@@ -1363,22 +1364,76 @@ Once NSD decides a refusal, an error in a later optional step must preserve the
 decided refusal. If producing the carried successor head fails, NSD returns
 the bare `publisher-not-ready` refusal.
 
+### Runtime bind evidence
+
+The decoding authority advertises `service_runtime_bind.v2`
+(`RUNTIME_BIND_V2_CAPABILITY`) in its signed `info.get` capability list.
+A routed endpoint advertises it only for a current authority that supports
+the versioned bind and declaration. Callers use the v2 bind only after
+authenticating that support. A caller without verified support uses the
+legacy bind and its existing 30-second lease path.
+
+The M6 kind `runtime.bind.v2` carries the same recovery proof and header
+conditions as `runtime.bind`. Its signed success is exclusively
+`runtime.bind.result.v2`. The exact body is `{authority_epoch, bind_id}`.
+`authority_epoch` is a positive u64 equal to the response header. `bind_id`
+is a nonzero 16-byte string. The caller verifies the same scope, identity,
+runtime pair, logical request ID and outer nonce as for a legacy bind and
+retains the evidence with the accepted current runtime. The legacy request
+still gets only `runtime.bind.result` and its original body.
+
+For a live bind with the same custody and public fence, NSD retains the bind
+instance, its evidence, the last committed v2 receipt and its admission. Both
+an exact logical retry and a request with a different logical request ID
+return the same `bind_id` on the v2 wire. On the first v2 request for a live
+legacy bind without evidence, NSD allocates and commits an ID for that
+instance before signing success. The bind starts at the short bound with no
+accepted v2 declaration. The v1 success retains its legacy shape.
+
+A replacement bind, including a lapsed same-fence rebind, atomically retires
+the prior ID and clears its long admission and accepted v2 declaration. The
+replacement receives fresh evidence on v2 bind, even if the public fence
+and logical request ID are reused. This also applies when a legacy runtime
+authentication revives a lapsed row. Every issued ID is a distinct opaque
+value independent of the public fence and of transmission and request IDs.
+
+### Bind-scoped runtime declaration
+
+The signed operation `node.runtime.declare.v2` has the exact canonical payload
+`[2, declaration_v1_bytes, bind_id]`. The byte string encloses the complete,
+unchanged canonical eight-field `RuntimeDeclarationRequest` tuple used by
+`node.runtime.declare.v1`. It preserves the accepted registration, `nodes`
+source witness, public runtime fence, sequence and complete capability
+snapshot. The outer payload keeps the 65,536-byte limit. The `bind_id` is the
+nonzero 16-byte string from the current signed bind success.
+
+The v2 Response on that same operation uses
+`[1, declaration_seq, request_digest]`. The digest is SHA-256 over the ASCII
+domain `ns.node.runtime.declaration.v2`, a zero byte and the entire canonical
+v2 request including `bind_id`. NSD acknowledges only committed declarations.
+A caller checks the response against the exact pending request, its nonce
+and its current bind. A logical retry on the same bind keeps the canonical
+payload and sequence, using a fresh outer nonce. A replacement bind needs a
+fresh declaration. The v1 declaration and receipt keep their operation, bytes
+and digest domain.
+
+`node.runtime.declare.v2` is the only capability snapshot that can set or
+withdraw long admission. Nodes and gateways use it after authentication and
+v2 bind. Signed capability lists on `machine.auth` retain their existing
+behavior for unrelated capabilities. They have no effect on long admission
+or declaration ordering for a live bind. The v1 declaration also has no
+effect on those fields.
+
 ### Long Service leases
 
 `service_lease_long.v1` (`LONG_LEASE_CAPABILITY`) is an opt-in runtime
-capability. NSD admits it for a Node or enrolled gateway whose current
-authenticated Service runtime declares it alongside `service_control.v1` and
-`service_snapshot.v3`. On a runtime authentication carrier with a signed
-`capabilities` list, put the token in that list. The shared `machine.auth`
-tuple has no runtime capability list. On that carrier, both Nodes and gateways
-send the token in the signed `node.runtime.declare.v1` capability list after
-shared authentication and Service runtime bind, using the accepted registration,
-current `nodes` source binding and exact runtime fence.
+capability. A Node or enrolled gateway declares it alongside
+`service_control.v1` and `service_snapshot.v3` in `node.runtime.declare.v2`.
 
 NSD must accept the token from enrolled gateways as well as Nodes under the
 same current-runtime, custody and source checks. It records admission for the
 authenticated subject, NSD, source Network, runtime ID, generation, authority
-epoch and current runtime bind. For a gateway this is its **home Service
+epoch and current `bind_id`. For a gateway this is its **home Service
 runtime** in the home Network. The shared declaration requires accepted home
 `nodes` custody. Both NSD and the caller use that home runtime for the gateway's
 authorized contribution sessions in other Networks. The Service request and
@@ -1386,13 +1441,24 @@ reply still carry the contribution Network, and contribution authorization and
 session checks still apply. Enrollment metadata and gateway reports supply no
 runtime admission.
 
-NSD clears prior admission on a real rebind, including rebinding a lapsed
-runtime with the same fence. An exact logical bind retry against the same
-still-live bind preserves admission. Omission from a newly accepted complete
-capability snapshot withdraws admission for future issuance. An old declaration
-or retry cannot restore it for a different bind or supersede a newer accepted
-snapshot. Live grants retain their original deadlines while their bindings stay
-current, subject to authenticated fences.
+NSD compares the signed `bind_id` with the exact current, live bind under the
+same writer serialization as admission or withdrawal. It verifies current
+custody, fence and liveness there and rejects a mismatched ID before any
+admission effect or acknowledgement, including for a higher sequence on first
+delivery or a replay under the same public fence.
+
+For a matched bind, `RuntimeDeclarationRequestV2::decide_update` compares the
+incoming declaration with the last committed v2 sequence and request digest
+for that bind. NSD accepts the first v2 declaration or one with a higher
+sequence as a new snapshot. An equal sequence with the same digest returns
+the existing receipt without changing admission. Lower sequences and equal sequences
+with a different digest are refused. NSD commits the advanced sequence,
+digest and capability decision atomically before signing the receipt.
+Omission of the capability from an advancing snapshot withdraws long
+admission for future issuance. A late first delivery of an older signed
+snapshot leaves the bind at its current bound. Live grants retain their
+original deadlines while their bindings stay current, subject to
+authenticated fences.
 
 `LeaseAcquire`, `ListenerReady` and `LeaseRefresh` each accept an optional
 `max_lease_ms` unsigned integer in their signed body. Its sole explicit value
@@ -1404,9 +1470,10 @@ request anchor, including this ceiling.
 An NSD implementing this field advertises `service_lease_long.v1` in the
 existing signed `info.get` response capability list. A capable caller includes
 the field only after authenticating that wire support for the current NSD
-endpoint. Re-establish wire support after an endpoint, authority or epoch
-change. Without verified support, send the legacy request. This signal covers
-the request syntax. Each signed request authorizes its own response ceiling.
+endpoint and accepting the current v2 bind. Re-establish wire support after
+an endpoint, authority or epoch change. Without verified support, send the
+legacy request. This signal covers the request syntax. Each signed request
+authorizes its own response ceiling.
 
 At the point of issuance, NSD caps Service grants at the lesser of the
 request's ceiling and the bound of the current admitted runtime, including

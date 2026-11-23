@@ -26,7 +26,7 @@ pub(super) fn validate(envelope: &Envelope) -> Result<(), ContractError> {
     }
     let body = match envelope.kind.as_str() {
         "runtime.floor" | "session.open" | "report.head" => exact_map(&envelope.body, &[])?,
-        "runtime.bind" => {
+        "runtime.bind" | "runtime.bind.v2" => {
             let fields = exact_map(
                 &envelope.body,
                 &[
@@ -75,8 +75,16 @@ pub(super) fn validate(envelope: &Envelope) -> Result<(), ContractError> {
             }
             fields
         }
-        "runtime.bind.result" => {
-            let fields = exact_map(&envelope.body, &["authority_epoch"])?;
+        "runtime.bind.result" | "runtime.bind.result.v2" => {
+            let fields = if envelope.kind == "runtime.bind.result.v2" {
+                let fields = exact_map(&envelope.body, &["authority_epoch", "bind_id"])?;
+                if fixed::<16>(field(fields, "bind_id")?)? == [0; 16] {
+                    return Err(ContractError::InvalidField);
+                }
+                fields
+            } else {
+                exact_map(&envelope.body, &["authority_epoch"])?
+            };
             if Some(nonzero(field(fields, "authority_epoch")?)?) != envelope.authority_epoch {
                 return Err(ContractError::DigestConflict);
             }
