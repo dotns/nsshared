@@ -78,6 +78,11 @@ pub struct BootstrapEnvelope {
 /// it is used. Its trust is established by the pins supplied at verification.
 /// Callers still authorize the operation and maintain replay observations.
 ///
+/// A witness can still be used to decode requests outside the inclusive
+/// 60-second clock-skew window. At each dispatch freshness checkpoint, callers
+/// must call [`Self::check_freshness`] with a fresh time sample and propagate
+/// [`BootstrapError::Clock`] as a refusal.
+///
 /// ```compile_fail
 /// use nsshared_control::account::control::{BootstrapEnvelope, VerifiedEnvelope};
 ///

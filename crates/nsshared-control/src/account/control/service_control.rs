@@ -165,7 +165,10 @@ impl PendingRequest {
 
     /// Decodes a pending Service unary request under the trust of the witness.
     ///
-    /// Callers can recheck time with [`VerifiedEnvelope::check_freshness`].
+    /// This decoder can succeed outside the inclusive 60-second clock-skew
+    /// window. At each dispatch freshness checkpoint, callers must call
+    /// [`VerifiedEnvelope::check_freshness`] with a fresh time sample and
+    /// propagate [`BootstrapError::Clock`] as a refusal.
     /// # Errors
     /// Refuses the wrong direction or operation, a missing named recipient, or
     /// an invalid payload, including a subject mismatch or nonsingleton lease.

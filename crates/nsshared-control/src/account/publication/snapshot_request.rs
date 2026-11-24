@@ -159,8 +159,11 @@ impl PublicationSnapshotRequest {
 
     /// Decodes a snapshot request under the trust of the witness.
     ///
-    /// Callers authorize the exact scopes and active subscription pair, and can
-    /// recheck time with [`VerifiedEnvelope::check_freshness`].
+    /// Callers authorize the exact scopes and active subscription pair.
+    /// This decoder can succeed outside the inclusive 60-second clock-skew
+    /// window. At each dispatch freshness checkpoint, callers must call
+    /// [`VerifiedEnvelope::check_freshness`] with a fresh time sample and
+    /// propagate [`BootstrapError::Clock`] as a refusal.
     /// # Errors
     /// Refuses invalid direction, operation, payload, subscriber, issuer or correlation.
     pub fn from_verified_envelope(
