@@ -68,6 +68,16 @@ fn publication_snapshot_request_vectors() {
         };
         if request_mode {
             let result = PublicationSnapshotRequest::from_envelope(&envelope, &expected);
+            let witnessed = envelope
+                .verify_with_witness(&expected)
+                .map_err(SnapshotRequestError::from)
+                .and_then(|verified| PublicationSnapshotRequest::from_verified_envelope(&verified));
+            assert_eq!(
+                format!("{witnessed:?}"),
+                format!("{result:?}"),
+                "{}",
+                v.name()
+            );
             assert_eq!(
                 result.is_ok(),
                 v.get("decision") == "accepted",
@@ -99,6 +109,15 @@ fn publication_snapshot_request_vectors() {
             channel: PublicationChannel::Snapshot,
             now_seconds: 100,
         };
+        let verified_response = envelope.verify_with_witness(&expected);
+        if let Ok(verified) = verified_response {
+            assert!(matches!(
+                PublicationSnapshotRequest::from_verified_envelope(&verified),
+                Err(SnapshotRequestError::Envelope(
+                    nsshared_control::account::control::BootstrapError::Kind
+                ))
+            ));
+        }
         let result = pending.response(&envelope, &expected, &[], &current, &publication);
         assert_eq!(
             result.is_ok(),

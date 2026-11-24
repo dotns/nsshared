@@ -1,3 +1,9 @@
+## 2026-11-24 [feature]
+
+Add a verified carrier witness for Service unary and Publication Snapshot request
+decoding. Ingress callers can reuse authentication and recheck the signed clock
+after routing. Existing verifying entry points retain their wire contracts.
+
 ## 2026-11-23 [feature]
 
 Prepare 0.25.0 with `machine.registration_receipt.v2` on the signed control

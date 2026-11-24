@@ -119,6 +119,10 @@ domains are specific to this carrier.
   requires the expected direction and exact nonempty kind (operation); an optional
   recipient must equal the caller's expected identity. A response without a
   recipient is permitted for bootstrap, but is still pinned and signed.
+- `BootstrapEnvelope::verify_with_witness` applies the same checks and returns
+  a `VerifiedEnvelope` borrowing the exact authenticated carrier.
+  `VerifiedEnvelope::check_freshness` applies the clock window to a fresh
+  time sample after routing. The caller retains replay and authorization duties.
 - The payload is opaque. M6 `Message::encode` bytes remain unchanged inside it;
   no M6 message or raw M6 envelope is duplicated.
 - `BootstrapEnvelope::signing_input()` is the sole public pure
@@ -1315,9 +1319,11 @@ the inner MessageBody kind are distinct.
 No other body is a Node unary request (`validate_unary_request`). Every response
 echoes the pending outer nonce. A logical retry keeps the M6 `request_id`, exact
 content and original lease timing anchor, using a fresh outer nonce.
-`PendingRequest` retains the exact validated message, NSD identity and nonce;
-consumers retain its association with current contribution/source ownership
-before calling `validate_unary_reply`, which yields a `UnaryReply`.
+`PendingRequest` retains the exact validated message, NSD identity and nonce.
+Callers that verify at ingress can pass the witness to
+`PendingRequest::from_verified_envelope` for the same Service request checks
+and correlation. Consumers retain its association with current contribution/source
+ownership before calling `validate_unary_reply`, which yields a `UnaryReply`.
 
 A receipt is an authenticated Response with exactly zero payload bytes, never CBOR
 null, an empty Message, HTTP-only success or Error. It confirms carrier acceptance
@@ -1647,7 +1653,7 @@ Code, in `crates/nsshared-control/src/account/control/` with public items at
 | File | Contract |
 | --- | --- |
 | `bootstrap.rs` | `BootstrapDiscovery`, `BootstrapEndpoint`, `ConfidentialCarrier`, `EnvelopePins`, `ControlBoundary`, `validate_control_input`, boundary constants, `BootstrapError` |
-| `envelope.rs` | `BootstrapEnvelope`, `EnvelopeDirection`, `EnvelopeExpectation`, clock and replay constants |
+| `envelope.rs` | `BootstrapEnvelope`, `VerifiedEnvelope`, `EnvelopeDirection`, `EnvelopeExpectation`, clock and replay constants |
 | `methods.rs` | Operation and endpoint path constants |
 | `exchange.rs` | `MembershipScope`, `RegistrationRequest`, `RegistrationAcceptance`, `compare_registration_acceptance`, `AuthenticationRequest`, `RegistrationCondition`, `AuthenticationSourceScope`, `AuthenticationResponse`, `InformationRequest`, `InformationResponse`, `ExchangeError` |
 | `machine_token.rs` | `MachineClaims`, `TokenAudience`, `MachineTokenHeader`, `RsaJwk`, `JwkSet`, `QualifiedKeySet`, `KeySetOwner`, `StoredKeyPins`, `qualify_key_set`, `qualify_owned_key_set`, `machine_refresh_needed`, `TokenError` |
