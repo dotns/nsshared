@@ -1,3 +1,11 @@
+## 2026-11-24 [release]
+
+Prepare 0.26.0 with `BootstrapEnvelope::verify_with_witness` and the borrowed
+`VerifiedEnvelope`. Service unary and Publication Snapshot handlers can decode
+requests from the witness after rechecking freshness with a current clock
+sample at each dispatch checkpoint. The signed wire format and existing
+verifying APIs remain compatible.
+
 ## 2026-11-24 [docs]
 
 Document the dispatch freshness check and clock refusal for verified control requests.
