@@ -72,6 +72,51 @@ pub struct BootstrapEnvelope {
     pub signature: [u8; 64],
 }
 
+/// Evidence that this exact envelope passed verification with the supplied expectations.
+///
+/// The witness borrows the envelope, so its signed fields remain immutable while
+/// it is used. Its trust is established by the pins supplied at verification.
+/// Callers still authorize the operation and maintain replay observations.
+///
+/// A witness can still be used to decode requests outside the inclusive
+/// 60-second clock-skew window. At each dispatch freshness checkpoint, callers
+/// must call [`Self::check_freshness`] with a fresh time sample and propagate
+/// [`BootstrapError::Clock`] as a refusal.
+///
+/// ```compile_fail
+/// use nsshared_control::account::control::{BootstrapEnvelope, VerifiedEnvelope};
+///
+/// fn forge(envelope: &BootstrapEnvelope) -> VerifiedEnvelope<'_> {
+///     VerifiedEnvelope(envelope)
+/// }
+/// ```
+///
+/// ```compile_fail
+/// use nsshared_control::account::control::{BootstrapEnvelope, EnvelopeExpectation};
+///
+/// fn change(mut envelope: BootstrapEnvelope, expected: &EnvelopeExpectation<'_>) {
+///     let witness = envelope.verify_with_witness(expected).unwrap();
+///     envelope.nonce = [0; 16];
+///     assert_eq!(witness.envelope().nonce, envelope.nonce);
+/// }
+/// ```
+pub struct VerifiedEnvelope<'a>(&'a BootstrapEnvelope);
+
+impl<'a> VerifiedEnvelope<'a> {
+    /// Returns the exact authenticated envelope.
+    #[must_use]
+    pub const fn envelope(&self) -> &'a BootstrapEnvelope {
+        self.0
+    }
+
+    /// Rechecks the signed timestamp with a fresh caller-supplied Unix clock.
+    /// # Errors
+    /// Refuses skew beyond the inclusive control clock window.
+    pub fn check_freshness(&self, now_seconds: u64) -> Result<(), BootstrapError> {
+        self.0.check_freshness(now_seconds)
+    }
+}
+
 impl BootstrapEnvelope {
     fn content(&self) -> Result<Vec<u8>, BootstrapError> {
         if self.kind.is_empty() || self.kind.len() > MAX_TEXT_BYTES {
@@ -173,6 +218,19 @@ impl BootstrapEnvelope {
     /// # Errors
     /// Refuses invalid content, domain, pin, recipient, kind, skew, replay or signature.
     pub fn verify(&self, expected: &EnvelopeExpectation<'_>) -> Result<(), BootstrapError> {
+        self.verify_with_witness(expected).map(|_| ())
+    }
+
+    /// Verifies the supplied expectations and returns a witness for this envelope.
+    ///
+    /// The witness borrows this envelope independently of the expectation's
+    /// lifetime. Recheck freshness after delays with [`VerifiedEnvelope::check_freshness`].
+    /// # Errors
+    /// Refuses the same input as [`Self::verify`].
+    pub fn verify_with_witness(
+        &self,
+        expected: &EnvelopeExpectation<'_>,
+    ) -> Result<VerifiedEnvelope<'_>, BootstrapError> {
         self.canonical()?;
         if self.direction != expected.direction {
             return Err(BootstrapError::Direction);
@@ -189,9 +247,9 @@ impl BootstrapEnvelope {
         if self.kind != expected.kind {
             return Err(BootstrapError::Kind);
         }
-        if self.unix_seconds.abs_diff(expected.now_seconds) > CONTROL_CLOCK_SKEW_SECONDS {
-            return Err(BootstrapError::Clock);
-        }
+        self.check_freshness(expected.now_seconds)?;
+        #[cfg(test)]
+        tests::OUTER_VERIFY_CALLS.with(|calls| calls.set(calls.get() + 1));
         verify(
             self.signer,
             self.direction.domain(),
@@ -207,6 +265,91 @@ impl BootstrapEnvelope {
         }) {
             return Err(BootstrapError::Replay);
         }
+        Ok(VerifiedEnvelope(self))
+    }
+
+    fn check_freshness(&self, now_seconds: u64) -> Result<(), BootstrapError> {
+        if self.unix_seconds.abs_diff(now_seconds) > CONTROL_CLOCK_SKEW_SECONDS {
+            return Err(BootstrapError::Clock);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::account::{
+        control::{CONFIG_SNAPSHOT, PendingRequest, SERVICE_CONTROL},
+        publication::PublicationSnapshotRequest,
+    };
+    use std::cell::Cell;
+
+    thread_local! {
+        pub(super) static OUTER_VERIFY_CALLS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    #[test]
+    fn ordinary_service_request_checks_one_outer_signature()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let vectors = nsshared_testkit::vectors!("account/control/service-control");
+        let vector = vectors
+            .iter()
+            .find(|vector| vector.name() == "lease-bound-request-lease.acquire-valid")
+            .ok_or("missing Service request fixture")?;
+        let envelope = BootstrapEnvelope::decode(&vector.hex("bytes"))?;
+        let pins = EnvelopePins::intersect(&[vector.get("node_pin").into()], &[])?;
+        let expected = EnvelopeExpectation {
+            pins: &pins,
+            direction: EnvelopeDirection::Request,
+            recipient: IdentityKey::from_bytes(&vector.hex_array("authority"))?,
+            kind: SERVICE_CONTROL,
+            now_seconds: 100,
+            previous_acceptance_seconds: None,
+        };
+        OUTER_VERIFY_CALLS.set(0);
+        let pending = PendingRequest::from_envelope(&envelope, &expected)?;
+        assert_eq!(OUTER_VERIFY_CALLS.get(), 1);
+
+        OUTER_VERIFY_CALLS.set(0);
+        let verified = envelope.verify_with_witness(&expected)?;
+        assert!(std::ptr::eq(verified.envelope(), &envelope));
+        assert_eq!(PendingRequest::from_verified_envelope(&verified)?, pending);
+        assert_eq!(OUTER_VERIFY_CALLS.get(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn publication_snapshot_request_checks_one_outer_signature()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let vectors = nsshared_testkit::vectors!("account/publication/snapshot-request");
+        let vector = vectors
+            .iter()
+            .find(|vector| vector.name() == "signed-request")
+            .ok_or("missing Publication Snapshot request fixture")?;
+        let envelope = BootstrapEnvelope::decode(&vector.hex("bytes"))?;
+        let pins = EnvelopePins::intersect(&[vector.get("pin").into()], &[])?;
+        let expected = EnvelopeExpectation {
+            pins: &pins,
+            direction: EnvelopeDirection::Request,
+            recipient: IdentityKey::from_bytes(&vector.hex_array("issuer"))?,
+            kind: CONFIG_SNAPSHOT,
+            now_seconds: 100,
+            previous_acceptance_seconds: None,
+        };
+        OUTER_VERIFY_CALLS.set(0);
+        let verified = envelope.verify_with_witness(&expected)?;
+        verified.check_freshness(40)?;
+        verified.check_freshness(160)?;
+        for now in [39, 161] {
+            assert!(matches!(
+                verified.check_freshness(now),
+                Err(BootstrapError::Clock)
+            ));
+        }
+        let request = PublicationSnapshotRequest::from_verified_envelope(&verified)?;
+        assert_eq!(request.correlation, envelope.nonce);
+        assert_eq!(OUTER_VERIFY_CALLS.get(), 1);
         Ok(())
     }
 }

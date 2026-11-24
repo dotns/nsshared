@@ -23,7 +23,7 @@ pub use bootstrap::{
 };
 pub use envelope::{
     BootstrapEnvelope, CONTROL_CLOCK_SKEW_SECONDS, CONTROL_REPLAY_WINDOW_SECONDS,
-    EnvelopeDirection, EnvelopeExpectation,
+    EnvelopeDirection, EnvelopeExpectation, VerifiedEnvelope,
 };
 pub use exchange::{
     AuthenticationRequest, AuthenticationResponse, AuthenticationSourceScope, ExchangeError,
