@@ -98,7 +98,7 @@ fn evaluate(v: &Vector) -> Result<(), BootstrapError> {
                 Some(seen_reader.uint().unwrap())
             };
             seen_reader.finish().unwrap();
-            value.verify(&EnvelopeExpectation {
+            let expected = EnvelopeExpectation {
                 pins: &effective,
                 direction: if v["direction"] == "0" {
                     EnvelopeDirection::Request
@@ -109,7 +109,15 @@ fn evaluate(v: &Vector) -> Result<(), BootstrapError> {
                 kind: v["expected_kind"],
                 now_seconds: v["now"].parse().unwrap(),
                 previous_acceptance_seconds: seen,
-            })?;
+            };
+            let verified = value.verify_with_witness(&expected);
+            assert_eq!(
+                decision(value.verify(&expected).as_ref().map(|_| ())),
+                decision(verified.as_ref().map(|_| ())),
+                "{}",
+                v["name"]
+            );
+            assert!(std::ptr::eq(verified?.envelope(), &value));
             assert_eq!(value.canonical()?, bytes(v["canonical"]));
             assert_eq!(value.signer, identity(v["issuer"]));
             let mut recipient = CborWriter::default();
@@ -140,7 +148,7 @@ fn evaluate(v: &Vector) -> Result<(), BootstrapError> {
     Ok(())
 }
 
-fn decision(value: Result<(), BootstrapError>) -> &'static str {
+fn decision(value: Result<(), &BootstrapError>) -> &'static str {
     match value {
         Ok(()) => "accepted",
         Err(BootstrapError::Version) => "version",
@@ -171,7 +179,12 @@ fn bootstrap_envelope_vectors() {
     let vectors = fixtures();
     assert!(vectors.len() >= 60);
     for v in &vectors {
-        assert_eq!(decision(evaluate(v)), v["decision"], "{}", v["name"]);
+        assert_eq!(
+            decision(evaluate(v).as_ref().map(|_| ())),
+            v["decision"],
+            "{}",
+            v["name"]
+        );
     }
 }
 
@@ -182,7 +195,12 @@ fn trust_downgrade_refusals() {
     for v in vectors.iter().filter(|v| v["expect"] == "reject") {
         let result = evaluate(v);
         assert!(result.is_err(), "{}", v["name"]);
-        assert_eq!(decision(result), v["decision"], "{}", v["name"]);
+        assert_eq!(
+            decision(result.as_ref().map(|_| ())),
+            v["decision"],
+            "{}",
+            v["name"]
+        );
         names.insert(v["name"]);
     }
     for name in [
@@ -432,7 +450,12 @@ fn canonical_idna_origin_vectors() {
         .into_iter()
         .zip(results)
         {
-            assert_eq!(decision(result), v["decision"], "{}: {path}", v["name"]);
+            assert_eq!(
+                decision(result.as_ref().map(|_| ())),
+                v["decision"],
+                "{}: {path}",
+                v["name"]
+            );
         }
         if v["decision"] == "accepted" {
             assert_eq!(value.canonical().unwrap(), raw, "{}", v["name"]);

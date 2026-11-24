@@ -124,9 +124,27 @@ fn check_vectors(select: impl Fn(&str) -> bool) {
                     let envelope = BootstrapEnvelope::decode(&bytes).unwrap();
                     Message::decode(&envelope.payload).unwrap();
                 }
-                let result = BootstrapEnvelope::decode(&bytes)
-                    .ok()
-                    .and_then(|e| validate_unary_request(&e, &request_expected).ok());
+                let result = BootstrapEnvelope::decode(&bytes).ok().and_then(|envelope| {
+                    let pending = PendingRequest::from_envelope(&envelope, &request_expected);
+                    let witnessed = envelope
+                        .verify_with_witness(&request_expected)
+                        .map_err(ServiceControlError::from)
+                        .and_then(|verified| PendingRequest::from_verified_envelope(&verified));
+                    assert_eq!(
+                        format!("{witnessed:?}"),
+                        format!("{pending:?}"),
+                        "{}",
+                        v.name()
+                    );
+                    let ordinary = validate_unary_request(&envelope, &request_expected);
+                    assert_eq!(
+                        ordinary.as_ref().ok(),
+                        pending.as_ref().ok().map(PendingRequest::message),
+                        "{}",
+                        v.name()
+                    );
+                    ordinary.ok()
+                });
                 assert_eq!(result.is_some(), accepted, "{}: {result:?}", v.name());
                 if let Some(message) = result {
                     let envelope = BootstrapEnvelope::decode(&bytes).unwrap();
@@ -296,11 +314,100 @@ fn signed(message: &Message, response: bool) -> BootstrapEnvelope {
         payload: message.encode().unwrap(),
         signature: [0; 64],
     };
-    envelope.signature = secret(from)
+    sign(&mut envelope, from);
+    envelope
+}
+
+fn sign(envelope: &mut BootstrapEnvelope, signer: u8) {
+    envelope.signature = secret(signer)
         .signing_key()
         .sign(&envelope.signing_input().unwrap())
         .to_bytes();
-    envelope
+}
+
+#[test]
+fn verified_pending_request_enforces_service_context() {
+    let message = acquire(1);
+    let correct = signed(&message, false);
+    let pins = pins(correct.signer);
+    let recipient = correct.recipient.unwrap();
+    let mut wrong_direction = correct.clone();
+    wrong_direction.direction = EnvelopeDirection::Response;
+    let mut wrong_kind = correct.clone();
+    wrong_kind.kind = "config.snapshot".into();
+    let mut missing_recipient = correct;
+    missing_recipient.recipient = None;
+    let wrong_subject = signed(
+        &Message {
+            subject_identity: *recipient.as_bytes(),
+            ..message
+        },
+        false,
+    );
+    for mut envelope in [
+        wrong_direction,
+        wrong_kind,
+        missing_recipient,
+        wrong_subject,
+    ] {
+        sign(&mut envelope, NODE);
+        let expected = EnvelopeExpectation {
+            pins: &pins,
+            direction: envelope.direction,
+            recipient,
+            kind: &envelope.kind,
+            now_seconds: 100,
+            previous_acceptance_seconds: None,
+        };
+        let verified = envelope.verify_with_witness(&expected).unwrap();
+        assert!(matches!(
+            PendingRequest::from_verified_envelope(&verified),
+            Err(ServiceControlError::Context)
+        ));
+        assert!(matches!(
+            PendingRequest::from_envelope(&envelope, &expected),
+            Err(ServiceControlError::Context)
+        ));
+    }
+}
+
+#[test]
+fn verified_pending_request_retains_the_complete_floor() {
+    let vectors: serde_json::Value =
+        serde_json::from_str(include_str!("../../vectors/service/floor.json")).unwrap();
+    let encoded = nsshared_testkit::hex::unhex(vectors["message_cbor"].as_str().unwrap());
+    let floor = nsshared_control::service::FloorReportMessage::decode(&encoded).unwrap();
+    let mut context = floor.context().clone();
+    context.subject_identity = *secret(NODE).public().as_bytes();
+    let MessageBody::ReportReplace(body) = &mut context.body else {
+        panic!("expected report.replace fixture");
+    };
+    body.report.publisher_identity = context.subject_identity;
+    let content = &floor.report().report;
+    let floor = context
+        .clone()
+        .with_floor(content.metadata.clone(), content.exit_profiles.clone())
+        .unwrap();
+    let mut envelope = signed(&context, false);
+    envelope.payload = floor.encode().unwrap();
+    sign(&mut envelope, NODE);
+    let pins = pins(envelope.signer);
+    let expected = EnvelopeExpectation {
+        pins: &pins,
+        direction: EnvelopeDirection::Request,
+        recipient: envelope.recipient.unwrap(),
+        kind: SERVICE_CONTROL,
+        now_seconds: 100,
+        previous_acceptance_seconds: None,
+    };
+    let verified = envelope.verify_with_witness(&expected).unwrap();
+    let pending = PendingRequest::from_verified_envelope(&verified).unwrap();
+    assert_eq!(
+        pending,
+        PendingRequest::from_envelope(&envelope, &expected).unwrap()
+    );
+    assert_eq!(pending.message(), &context);
+    assert_eq!(pending.floor_report(), Some(&floor));
 }
 
 fn service(id: u8) -> ServiceRef {

@@ -650,8 +650,10 @@ participant authority is the separate signed roster ([relay](relay.md)).
 The signed control carrier signs the request through `signing_input`. Its signer is
 the subscriber, its mandatory recipient is every requested issuer and its nonce
 equals the correlation. `PublicationSnapshotRequest::from_envelope` authenticates
-the subscriber, requested issuer and correlation; the authority separately checks
-the requested exact scopes and the active subscription facts against its own state.
+the subscriber, requested issuer and correlation. Ingress callers can pass the
+verified carrier witness to `PublicationSnapshotRequest::from_verified_envelope`
+for the same request checks. The authority checks the exact scopes and the active
+subscription facts against its own state.
 Gateway-only machine lookup and gateway-wide wildcard selection do not exist;
 selection is by ordinary membership and externally authorized exact scopes.
 
