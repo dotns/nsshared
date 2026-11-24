@@ -3,10 +3,10 @@
 use crate::{
     account::AccountError, account::control::BootstrapEnvelope, account::control::BootstrapError,
     account::control::EnvelopeDirection, account::control::EnvelopeExpectation,
-    account::control::MAX_CONTROL_BODY, account::control::SERVICE_CONTROL, service::ContractError,
-    service::Id, service::LeaseAcquire, service::Message, service::MessageBody,
-    service::PUBLISHER_NOT_READY, service::PublisherState, service::Snapshot,
-    service::SnapshotPush,
+    account::control::MAX_CONTROL_BODY, account::control::SERVICE_CONTROL,
+    account::control::VerifiedEnvelope, service::ContractError, service::Id, service::LeaseAcquire,
+    service::Message, service::MessageBody, service::PUBLISHER_NOT_READY, service::PublisherState,
+    service::Snapshot, service::SnapshotPush,
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use nsshared_codec::{cbor::CborReader, cbor::CborWriter};
@@ -95,14 +95,15 @@ fn require(value: bool) -> Result<(), ServiceControlError> {
     }
 }
 
-fn verify(
-    envelope: &BootstrapEnvelope,
+fn verify<'a>(
+    envelope: &'a BootstrapEnvelope,
     expected: &EnvelopeExpectation<'_>,
     direction: EnvelopeDirection,
-) -> Result<(), ServiceControlError> {
+) -> Result<VerifiedEnvelope<'a>, ServiceControlError> {
     require(expected.kind == SERVICE_CONTROL && expected.direction == direction)?;
-    envelope.verify(expected)?;
-    require(envelope.recipient == Some(expected.recipient))
+    let verified = envelope.verify_with_witness(expected)?;
+    require(envelope.recipient == Some(expected.recipient))?;
+    Ok(verified)
 }
 
 /// Validates an authenticated Node request, including the singleton lease rule.
@@ -112,7 +113,12 @@ pub fn validate_unary_request(
     envelope: &BootstrapEnvelope,
     expected: &EnvelopeExpectation<'_>,
 ) -> Result<Message, ServiceControlError> {
-    verify(envelope, expected, EnvelopeDirection::Request)?;
+    let verified = verify(envelope, expected, EnvelopeDirection::Request)?;
+    decode_unary_request(&verified)
+}
+
+fn decode_unary_request(verified: &VerifiedEnvelope<'_>) -> Result<Message, ServiceControlError> {
+    let envelope = verified.envelope();
     let message = Message::decode(&envelope.payload)?;
     require(message.subject_identity == *envelope.signer.as_bytes())?;
     validate_request_body(&message)?;
@@ -148,23 +154,40 @@ pub struct PendingRequest {
 impl PendingRequest {
     /// Retains the exact authenticated request and outer correlation facts.
     /// # Errors
-    /// Refuses anything rejected by [`validate_unary_request`].
+    /// Refuses invalid authentication or an invalid Service unary request.
     pub fn from_envelope(
         envelope: &BootstrapEnvelope,
         expected: &EnvelopeExpectation<'_>,
     ) -> Result<Self, ServiceControlError> {
-        verify(envelope, expected, EnvelopeDirection::Request)?;
+        let verified = verify(envelope, expected, EnvelopeDirection::Request)?;
+        Self::from_verified_envelope(&verified)
+    }
+
+    /// Decodes a pending Service unary request under the trust of the witness.
+    ///
+    /// Callers can recheck time with [`VerifiedEnvelope::check_freshness`].
+    /// # Errors
+    /// Refuses the wrong direction or operation, a missing named recipient, or
+    /// an invalid payload, including a subject mismatch or nonsingleton lease.
+    pub fn from_verified_envelope(
+        verified: &VerifiedEnvelope<'_>,
+    ) -> Result<Self, ServiceControlError> {
+        let envelope = verified.envelope();
+        require(
+            envelope.kind == SERVICE_CONTROL && envelope.direction == EnvelopeDirection::Request,
+        )?;
+        let authority = envelope.recipient.ok_or(ServiceControlError::Context)?;
         let floor = crate::service::FloorReportMessage::decode(&envelope.payload).ok();
         let message = if let Some(floor) = &floor {
             let message = floor.context().clone();
             require(message.subject_identity == *envelope.signer.as_bytes())?;
             message
         } else {
-            validate_unary_request(envelope, expected)?
+            decode_unary_request(verified)?
         };
         Ok(Self {
             message,
-            authority: expected.recipient,
+            authority,
             nonce: envelope.nonce,
             floor,
         })

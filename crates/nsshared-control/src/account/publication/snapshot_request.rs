@@ -5,9 +5,9 @@ use crate::{
     account::codec::realm, account::codec::require, account::codec::token,
     account::control::BootstrapEnvelope, account::control::BootstrapError,
     account::control::EnvelopeDirection, account::control::EnvelopeExpectation,
-    account::limits::MAX_TEXT_BYTES, account::publication::AcceptedPublication,
-    account::publication::PublicationDecision, account::publication::PublicationError,
-    account::publication::PublicationExpectation,
+    account::control::VerifiedEnvelope, account::limits::MAX_TEXT_BYTES,
+    account::publication::AcceptedPublication, account::publication::PublicationDecision,
+    account::publication::PublicationError, account::publication::PublicationExpectation,
     account::publication::source_binding::DeliveryContext,
     account::publication::source_binding::SourceBinding,
     account::publication::source_binding::SourceError,
@@ -153,7 +153,20 @@ impl PublicationSnapshotRequest {
         envelope: &BootstrapEnvelope,
         expected: &EnvelopeExpectation<'_>,
     ) -> Result<Self, SnapshotRequestError> {
-        envelope.verify(expected)?;
+        let verified = envelope.verify_with_witness(expected)?;
+        Self::from_verified_envelope(&verified)
+    }
+
+    /// Decodes a snapshot request under the trust of the witness.
+    ///
+    /// Callers authorize the exact scopes and active subscription pair, and can
+    /// recheck time with [`VerifiedEnvelope::check_freshness`].
+    /// # Errors
+    /// Refuses invalid direction, operation, payload, subscriber, issuer or correlation.
+    pub fn from_verified_envelope(
+        verified: &VerifiedEnvelope<'_>,
+    ) -> Result<Self, SnapshotRequestError> {
+        let envelope = verified.envelope();
         if envelope.direction != EnvelopeDirection::Request
             || envelope.kind != crate::account::control::CONFIG_SNAPSHOT
         {
@@ -163,12 +176,10 @@ impl PublicationSnapshotRequest {
         if envelope.signer != value.subscriber {
             return Err(SnapshotRequestError::Signer);
         }
-        if envelope.recipient != Some(expected.recipient)
-            || value
-                .scopes
-                .iter()
-                .any(|scope| scope.issuer != expected.recipient)
-        {
+        let Some(issuer) = envelope.recipient else {
+            return Err(SnapshotRequestError::Scope);
+        };
+        if value.scopes.iter().any(|scope| scope.issuer != issuer) {
             return Err(SnapshotRequestError::Scope);
         }
         if envelope.nonce != value.correlation {
