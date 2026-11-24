@@ -1,3 +1,7 @@
+## 2026-11-24 [docs]
+
+Document the dispatch freshness check and clock refusal for verified control requests.
+
 ## 2026-11-24 [feature]
 
 Add a verified carrier witness for Service unary and Publication Snapshot request
