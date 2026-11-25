@@ -1,6 +1,6 @@
 # Allow gateway certificate refusal observations
 
-- **status**: implementing
+- **status**: completed
 - **createdAt**: 2026-11-25 22:55
 - **approvedAt**: 2026-11-25
 - **relatedTask**: 20261125-2255-certificate-refusal-observation
