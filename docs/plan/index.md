@@ -232,3 +232,5 @@ Each plan is a single line linking to its detail file. All detailed information 
 - [x] [**20261123-1546-registration-receipt-exchange Shared registration receipt exchange**](20261123-1546-registration-receipt-exchange.md) `2026-11-23`
 
 - [x] [**20261124-1602-verified-envelope-witness Decode control requests from a verified envelope**](20261124-1602-verified-envelope-witness.md) `2026-11-24`
+
+- [-] [**Allow gateway certificate refusal observations**](20261125-2255-certificate-refusal-observation.md)

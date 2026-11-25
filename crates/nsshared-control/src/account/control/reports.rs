@@ -123,11 +123,11 @@ pub struct GatewayCertificateObservation {
     pub id: String,
     /// Ordered unique covered hostnames.
     pub hostnames: Vec<String>,
-    /// Opaque issuer observation.
+    /// Opaque issuer observation, empty with the fingerprint on refusal.
     pub issuer: String,
     /// Observed certificate expiry in Unix seconds.
     pub not_after_seconds: u64,
-    /// Opaque fingerprint observation, never a trust pin.
+    /// Opaque fingerprint observation, empty with the issuer on refusal.
     pub fingerprint: String,
     /// Optional positive activation generation.
     pub ack_generation: Option<u64>,
@@ -137,8 +137,14 @@ pub struct GatewayCertificateObservation {
 impl GatewayCertificateObservation {
     fn write(&self, out: &mut CborWriter) -> Result<(), AccountError> {
         data_text(&self.id)?;
-        data_text(&self.issuer)?;
-        data_text(&self.fingerprint)?;
+        let refusal_without_metadata = self.issuer.is_empty()
+            && self.fingerprint.is_empty()
+            && self.ack_generation.is_none()
+            && self.last_error.is_some();
+        if !refusal_without_metadata {
+            data_text(&self.issuer)?;
+            data_text(&self.fingerprint)?;
+        }
         require(self.ack_generation.is_none_or(|value| value > 0))?;
         out.array(7).text(&self.id);
         write_texts(out, &self.hostnames, data_text)?;
