@@ -280,4 +280,4 @@ Each task is a single line linking to its detail file. All detailed information 
 
 - [x] [**20261124-1602-verified-envelope-witness Decode control requests from a verified envelope**](20261124-1602-verified-envelope-witness.md) `P1`
 
-- [-] [**Allow gateway certificate refusal observations**](20261125-2255-certificate-refusal-observation.md) `P1`
+- [x] [**Allow gateway certificate refusal observations**](20261125-2255-certificate-refusal-observation.md) `P1`

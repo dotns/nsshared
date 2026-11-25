@@ -1,6 +1,6 @@
 # Allow gateway certificate refusal observations
 
-- **status**: in_progress
+- **status**: completed
 - **priority**: P1
 - **owner**: delivery/certificate-refusal
 - **createdAt**: 2026-11-25 22:55
@@ -21,3 +21,5 @@ Verifying gateway certificate refusal reporting.
 ## Notes
 
 Run just qa.
+
+- complete: The new decoder vector reproduced the old refusal. Both encoder and decoder vectors and the full shared quality gate passed, including 725 workspace tests.
