@@ -56,6 +56,18 @@ def vectors():
         value = copy.deepcopy(value)
         value[3 if name == "addresses" else 11] *= 257
         emit("oversized-" + name, "payload", value, False, operation=operation, direction=0)
+    for name, issuer, fingerprint, ack, error, accepted in [
+            ("refusal", "", "", None, "invalid_material", True),
+            ("missing-fingerprint", "issuer", "", None, "invalid_material", False),
+            ("missing-issuer", "", "sha256:abc", None, "invalid_material", False),
+            ("missing-error", "", "", None, None, False),
+            ("empty-error", "", "", None, "", False),
+            ("with-ack", "", "", 2, "invalid_material", False),
+            ("installed-without-issuer", "", "sha256:abc", 2, None, False),
+            ("installed-without-fingerprint", "issuer", "", 2, None, False)]:
+        changed = copy.deepcopy(gateway)
+        changed[11][0] = ["cert", ["web.example"], issuer, 200, fingerprint, ack, error]
+        emit("certificate-" + name, "payload", changed, accepted, operation="gateway.report", direction=0)
     for name, position, value in [("port-zero", 6, 0), ("count-overflow", 4, 2**32), ("duplicate-capability", 9, ["node.control", "node.control"])]:
         changed = copy.deepcopy(gateway)
         changed[position] = value
