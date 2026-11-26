@@ -819,7 +819,10 @@ senders adopt it only after their receivers accept it.
 
 `GatewayCertificateObservation` is `[id, hostnames, issuer, not_after_seconds,
 fingerprint, ack_generation_or_null, last_error_or_null]`. Hostnames are ordered
-unique text; generation, when present, is positive. These nonsecret activation
+unique text; generation, when present, is positive. A refusal with a nonempty
+error and an absent activation generation may use empty issuer and fingerprint
+strings together. Receivers that predate this rule refuse such entries, so
+deploy receiver support before sending them. These nonsecret activation
 observations do not replace exact material-installation correlation and are never
 installation authority. Fingerprints and issuer are opaque observations, not trust
 pins.

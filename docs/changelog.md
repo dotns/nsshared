@@ -1,3 +1,16 @@
+## 2026-11-26 [release]
+
+Prepare 0.27.0 with gateway certificate refusal observations. A refused
+certificate entry may carry empty issuer and fingerprint strings when it has a
+nonempty error and no activation ACK. Installed entries keep their bytes.
+Receivers must run this version before gateways send the refusal form.
+
+## 2026-11-26 [feature]
+
+Allow gateway certificate refusal observations to carry empty issuer and
+fingerprint strings when a nonempty error is present and the activation ACK is
+absent. Deploy the receiving decoder before gateways send this form.
+
 ## 2026-11-24 [release]
 
 Prepare 0.26.0 with `BootstrapEnvelope::verify_with_witness` and the borrowed
