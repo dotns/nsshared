@@ -230,6 +230,39 @@ fn control_report_contract_vectors() {
 }
 
 #[test]
+fn gateway_certificate_refusals_allow_missing_metadata_without_an_ack() {
+    let vectors = nsshared_testkit::vectors!("account/control/reports");
+    let bytes = |name| {
+        vectors
+            .iter()
+            .find(|v| v.name() == name)
+            .unwrap()
+            .hex("bytes")
+    };
+    let installed_bytes = bytes("gateway.report-request");
+    let mut report = GatewayReport::decode(&installed_bytes).unwrap();
+    assert_eq!(report.canonical().unwrap(), installed_bytes);
+
+    report.certificates[0].issuer.clear();
+    report.certificates[0].fingerprint.clear();
+    report.certificates[0].ack_generation = None;
+    report.certificates[0].last_error = Some("invalid_material".into());
+    let refusal_bytes = bytes("certificate-refusal");
+    assert_eq!(report.canonical().unwrap(), refusal_bytes);
+    assert_eq!(GatewayReport::decode(&refusal_bytes).unwrap(), report);
+
+    for (ack, error) in [
+        (None, None),
+        (None, Some("")),
+        (Some(2), Some("invalid_material")),
+    ] {
+        report.certificates[0].ack_generation = ack;
+        report.certificates[0].last_error = error.map(str::to_owned);
+        assert!(report.canonical().is_err());
+    }
+}
+
+#[test]
 fn report_receipts_preserve_observations_and_exact_pending_context() {
     let vectors = nsshared_testkit::vectors!("account/control/reports");
     let bytes = |name| {
