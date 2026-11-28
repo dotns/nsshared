@@ -1,5 +1,6 @@
 //! Family 4: Subnet route views and selection, provider mappings and provider Subnet route reports.
 
+pub mod gateway_exit;
 pub(in crate::account) mod mapping;
 pub(in crate::account) mod report;
 pub(in crate::account) mod views;
