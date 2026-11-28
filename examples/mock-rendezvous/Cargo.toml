@@ -31,7 +31,7 @@ tokio-tungstenite.workspace = true
 
 [dev-dependencies]
 ed25519-dalek.workspace = true
-tokio-tungstenite = { workspace = true, features = ["connect", "__rustls-tls"] }
+tokio-tungstenite = { workspace = true, features = ["connect", "rustls-tls-native-roots"] }
 
 [lints]
 workspace = true
