@@ -78,6 +78,40 @@ mod tests {
     }
 
     #[test]
+    fn special_use_ipv4_destinations_are_excluded() {
+        for address in [
+            [0, 255, 255, 255],
+            [10, 0, 0, 0],
+            [10, 255, 255, 255],
+            [100, 127, 255, 255],
+            [127, 0, 0, 1],
+            [169, 254, 255, 255],
+            [172, 31, 255, 255],
+            [192, 0, 2, 1],
+            [192, 168, 255, 255],
+            [198, 19, 255, 255],
+            [198, 51, 100, 1],
+            [203, 0, 113, 1],
+            [224, 0, 0, 1],
+            [240, 0, 0, 1],
+            [255, 255, 255, 255],
+        ] {
+            let prefix = ipv4(address, 32);
+            assert!(!is_public_ipv4_prefix(prefix), "{}", prefix.address);
+        }
+
+        for address in [
+            [11, 0, 0, 0],
+            [100, 128, 0, 0],
+            [172, 32, 0, 0],
+            [223, 255, 255, 255],
+        ] {
+            let prefix = ipv4(address, 32);
+            assert!(is_public_ipv4_prefix(prefix), "{}", prefix.address);
+        }
+    }
+
+    #[test]
     fn public_exit_requires_a_canonical_ipv4_prefix() {
         assert!(is_public_ipv4_prefix(ipv4([1, 1, 1, 0], 24)));
         assert!(!is_public_ipv4_prefix(ipv4([1, 1, 1, 1], 24)));
