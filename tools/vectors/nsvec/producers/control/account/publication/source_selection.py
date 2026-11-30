@@ -193,7 +193,7 @@ def vectors():
         emit(name, "publication", publication(sb, 12, family=family, kind=kind,
              channel=channel, context=stream if channel == 0 else poll,
              payload=cbor.encode(payload)), channel=channel)
-    for name, changes in [("expired-b", {11: 150}), ("future-b", {10:151}),
+    for name, changes in [("expired-b", {11: 150}), ("future-b", {10:211, 11:300}),
                           ("wrong-inner-recipient", {2:provider}), ("wrong-inner-issuer", {1:node}),
                           ("wrong-inner-realm", {3:"09144GJ289144GJ289144GJ289"})]:
         emit(name, "publication", publication(sb, 12, changes=changes), False)
@@ -207,6 +207,11 @@ def vectors():
     emit("nonminimal-publication", "publication", b"\x98\x02" + valid[1:], False)
     emit("snapshot-b", "snapshot", cbor.encode([1, [valid]]))
     emit("snapshot-empty", "snapshot", cbor.encode([1, []]))
+    skewed = publication(sb, 9, changes={10: 152})
+    emit("skewed-b", "publication", skewed)
+    emit("snapshot-skewed-b", "snapshot", cbor.encode([1, [skewed]]))
+    emit("snapshot-future-b", "snapshot",
+         cbor.encode([1, [publication(sb, 9, changes={10: 211, 11: 300})]]), False)
     emit("snapshot-atomic-old-source", "snapshot", cbor.encode([1, [valid, publication(sa, 99)]]), False)
     emit("snapshot-duplicate", "snapshot", cbor.encode([1, [valid, valid]]), False)
 

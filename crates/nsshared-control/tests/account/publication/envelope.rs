@@ -5,7 +5,8 @@ use std::collections::BTreeSet;
 
 use nsshared_codec::cbor::CborReader;
 use nsshared_control::{
-    account::publication::AcceptedPublication, account::publication::PublicationChannel,
+    account::publication::AcceptedPublication,
+    account::publication::PUBLICATION_CLOCK_SKEW_SECONDS, account::publication::PublicationChannel,
     account::publication::PublicationDecision, account::publication::PublicationError,
     account::publication::PublicationEvent, account::publication::PublicationExpectation,
     account::publication::PublicationKey, account::publication::PublicationScope,
@@ -225,6 +226,11 @@ fn publication_decoder_vectors() {
         "wrong-issuer",
         "wrong-recipient",
         "at-expiry",
+        "issued-slightly-future",
+        "issued-at-skew-limit",
+        "future",
+        "snapshot-issued-slightly-future",
+        "snapshot-future",
         "exact-limit",
         "over-limit",
         "truncated-length",
@@ -240,4 +246,64 @@ fn publication_decoder_vectors() {
             "missing {required}"
         );
     }
+}
+
+#[test]
+fn publication_issue_time_skew_boundary() {
+    let fixture = |name: &str| {
+        nsshared_testkit::vector_fields!("account/publication/envelope")
+            .into_iter()
+            .find(|v| v["name"] == name)
+            .unwrap()
+    };
+    let check = |name: &str, lead: u64, expected: &str| {
+        let v = fixture(name);
+        let raw = bytes(v["bytes"]);
+        let now: u64 = v["now"].parse().unwrap();
+        let event = PublicationEvent::decode(&raw).unwrap();
+        assert_eq!(event.content().issued_seconds, now + lead, "{name}");
+        let scope_bytes = bytes(v["scopes"]);
+        let authorized = scopes(&scope_bytes);
+        let state_bytes = bytes(v["states"]);
+        let last = states(&state_bytes);
+        let mut expected_input = PublicationExpectation {
+            issuer: identity(v["issuer"]),
+            recipient: identity(v["recipient"]),
+            scopes: &authorized,
+            channel: PublicationChannel::Snapshot,
+            now_seconds: now,
+        };
+        let value = decide_publication(&last, Some(&raw), &expected_input);
+        assert_eq!(decision(&value), expected, "{name}: {value:?}");
+        if expected == "refused" {
+            assert!(matches!(
+                value,
+                PublicationDecision::Refused(PublicationError::Validity)
+            ));
+        }
+        // Saturating clock arithmetic: an expired event is refused without overflow.
+        expected_input.now_seconds = u64::MAX;
+        assert!(matches!(
+            decide_publication(&last, Some(&raw), &expected_input),
+            PublicationDecision::Refused(PublicationError::Validity)
+        ));
+    };
+    check("publication-issued-slightly-future", 2, "replace");
+    check(
+        "publication-issued-at-skew-limit",
+        PUBLICATION_CLOCK_SKEW_SECONDS,
+        "replace",
+    );
+    check(
+        "publication-future",
+        PUBLICATION_CLOCK_SKEW_SECONDS + 1,
+        "refused",
+    );
+    let v = fixture("publication-at-expiry");
+    let raw = bytes(v["bytes"]);
+    let event = PublicationEvent::decode(&raw).unwrap();
+    assert_eq!(
+        event.content().expires_seconds,
+        v["now"].parse::<u64>().unwrap()
+    );
 }

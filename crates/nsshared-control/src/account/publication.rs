@@ -10,10 +10,10 @@ pub(in crate::account) mod source_publication;
 pub(in crate::account) mod subscription;
 
 pub use envelope::{
-    AcceptedPublication, PublicationChannel, PublicationContent, PublicationDecision,
-    PublicationError, PublicationEvent, PublicationExpectation, PublicationKey, PublicationOutcome,
-    PublicationScope, PublicationSnapshot, decide_publication, decide_publication_snapshot,
-    encode_publication,
+    AcceptedPublication, PUBLICATION_CLOCK_SKEW_SECONDS, PublicationChannel, PublicationContent,
+    PublicationDecision, PublicationError, PublicationEvent, PublicationExpectation,
+    PublicationKey, PublicationOutcome, PublicationScope, PublicationSnapshot, decide_publication,
+    decide_publication_snapshot, encode_publication,
 };
 pub use registry::{
     FAMILIES, FamilyId, FamilyRegistration, FamilyRegistry, M6Reuse, ReplacementRule,

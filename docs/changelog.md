@@ -1,3 +1,12 @@
+## 2026-11-30 [fix]
+
+Accept signed publication events issued up to 60 seconds, inclusive, ahead of
+the consumer clock (`PUBLICATION_CLOCK_SKEW_SECONDS`). A consumer clock slightly
+behind NSD previously refused every freshly re-signed event and, through a
+source-bound snapshot, dropped the Account Network membership. Expiry remains
+exact and exclusive. Consumers (ns) adopt the rule by updating their nsshared
+revision; producers are unaffected.
+
 ## 2026-11-26 [release]
 
 Prepare 0.27.0 with gateway certificate refusal observations. A refused
