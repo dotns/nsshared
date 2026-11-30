@@ -133,6 +133,9 @@ def _vectors(a, b, sign):
     event("first", states=[], changes={9: 1})
     event("at-issue", now=100)
     event("before-expiry", now=199)
+    # Issue may lead the consumer clock by at most 60 seconds, inclusive.
+    event("issued-slightly-future", changes={10: 152})
+    event("issued-at-skew-limit", changes={10: 210, 11: 300})
     for name, changes, reason in [
         ("stale", {9: 6}, "stale"), ("replayed", {9: 7}, "stale"),
         ("zero-version", {9: 0}, "fields"),
@@ -141,7 +144,7 @@ def _vectors(a, b, sign):
         ("wrong-recipient", {2: a}, "recipient"),
         ("wrong-realm", {3: "0A1850M2GA1850M2GA1850M2GA"}, "scope"),
         ("wrong-scope", {4: "scope-other"}, "scope"),
-        ("future", {10: 151}, "validity"),
+        ("future", {10: 211, 11: 300}, "validity"),
         ("empty-validity", {11: 100}, "fields"),
         ("empty-realm", {3: ""}, "fields"),
         ("empty-scope", {4: ""}, "fields"),
@@ -214,6 +217,12 @@ def _vectors(a, b, sign):
     stream = copy.deepcopy(content)
     stream[5:8] = [7, "public-edge", 0]
     snapshot("snapshot-channel", [signed(stream)], decisions="channel-mismatch")
+    skewed = copy.deepcopy(content)
+    skewed[10] = 152
+    snapshot("snapshot-issued-slightly-future", [signed(skewed)], decisions="replace")
+    future = copy.deepcopy(content)
+    future[10:12] = [211, 300]
+    snapshot("snapshot-future", [signed(future)], "rejected", "validity")
     snapshot("snapshot-atomic-invalid", [valid, signed(other, corrupt=True)],
              "rejected", "signature")
     snapshot("snapshot-failure-before-invalid", [signed(failure), signed(other, corrupt=True)],
