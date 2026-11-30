@@ -1,5 +1,7 @@
 # ns-shared - Task List
 
+- [x] [**Publication issue-time clock skew**](20261130-1915-publication-issue-skew.md)
+
 - [x] [**Dedicated sccache directory in CI**](20261108-0024-dedicated-sccache-directory.md)
 
 - [x] [**Release-ready contract inventory**](20261106-2358-release-ready-contract-inventory.md)
