@@ -13,6 +13,9 @@ use thiserror::Error;
 use nsshared_codec::{cbor::CborReader, cbor::CborWriter};
 use nsshared_identity::keys::IdentityKey;
 
+/// Inclusive allowance in seconds for an issue time ahead of the supplied clock.
+pub const PUBLICATION_CLOCK_SKEW_SECONDS: u64 = 60;
+
 /// The independent channel carrying a kind's authority.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u64)]
@@ -69,7 +72,7 @@ pub struct PublicationExpectation<'a> {
     pub scopes: &'a [PublicationScope<'a>],
     /// Actual receiving channel, independent of the signed channel field.
     pub channel: PublicationChannel,
-    /// Supplied Unix seconds; expiry is exclusive.
+    /// Supplied Unix seconds; issue may lead by the skew, expiry is exclusive.
     pub now_seconds: u64,
 }
 
@@ -363,7 +366,10 @@ impl<'a> PublicationEvent<'a> {
         }) {
             return Err(PublicationError::Scope);
         }
-        if expected.now_seconds < content.issued_seconds
+        if content.issued_seconds
+            > expected
+                .now_seconds
+                .saturating_add(PUBLICATION_CLOCK_SKEW_SECONDS)
             || expected.now_seconds >= content.expires_seconds
         {
             return Err(PublicationError::Validity);

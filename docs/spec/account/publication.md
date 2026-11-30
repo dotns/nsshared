@@ -146,7 +146,8 @@ The consumer supplies, independently of the event (`PublicationExpectation`,
 - the trusted expected issuer and recipient;
 - the authorized `(served_realm, scope)` pairs;
 - the actual receiving channel;
-- the clock (`now_seconds`);
+- the clock (`now_seconds`), which may trail the signed issue time by at most
+  `PUBLICATION_CLOCK_SKEW_SECONDS`;
 - the last accepted version for each full key.
 
 No signed field substitutes for these independent authority inputs.
@@ -170,11 +171,17 @@ replacement, withdrawal and typed failure advance state.
 Authentication, authorized scope and validity are checked even for kinds that are
 ignored (`UnknownKind`, `ChannelMismatch`). A known owning-channel event must be
 complete and strictly newer than the retained version; partial content and lower
-or equal versions are refused. Validity is `issued_seconds <= now_seconds <
-expires_seconds`, with no clock skew allowance and no local renewal. Wrong issuer,
-wrong recipient, unauthorized scope, invalid signature, unsupported schema,
-malformed content, a future issue time or an expired event are refused. Arrival
-time is never a version.
+or equal versions are refused. Validity is `issued_seconds <= now_seconds +
+PUBLICATION_CLOCK_SKEW_SECONDS` and `now_seconds < expires_seconds`, with no local
+renewal. `PUBLICATION_CLOCK_SKEW_SECONDS` is 60 seconds, inclusive, and the sum
+saturates. NSD re-signs a subscriber's publications with its own current time on
+each session, so a consumer clock that runs slightly behind NSD would otherwise
+refuse every fresh event; the allowance matches the control envelope skew
+(`CONTROL_CLOCK_SKEW_SECONDS`). Expiry has no allowance: an event is refused
+once `now_seconds >= expires_seconds`. Wrong issuer, wrong recipient,
+unauthorized scope, invalid signature, unsupported schema, malformed content, an
+issue time more than 60 seconds ahead of `now_seconds` or an expired event are
+refused. Arrival time is never a version.
 
 Refusals are typed by `PublicationError`: `Contract` (invalid, truncated,
 nonminimal or trailing CBOR), `Bounds` (measured byte ceiling exceeded), `Field`
@@ -755,7 +762,7 @@ evidence of the bytes defined here.
 
 | Vector file | Content |
 | --- | --- |
-| `crates/nsshared-control/tests/vectors/account/publication/envelope.vec` | Canonical event and snapshot bytes, signed fields, prior scoped versions, supplied clocks and explicit expected decisions; events exactly at and over the 1 MiB ceiling; malformed outer and nested lengths; producer-valid content round trips and producer refusal of decodable invalid content |
+| `crates/nsshared-control/tests/vectors/account/publication/envelope.vec` | Canonical event and snapshot bytes, signed fields, prior scoped versions, supplied clocks and explicit expected decisions; issue times 2 and 60 seconds ahead of the clock accepted and 61 seconds ahead refused, alone and in a snapshot; events exactly at and over the 1 MiB ceiling; malformed outer and nested lengths; producer-valid content round trips and producer refusal of decodable invalid content |
 | `crates/nsshared-control/tests/vectors/account/publication/delivery.vec` | LF and CRLF stream events at and over the decoded and framed ceilings |
 | `crates/nsshared-control/tests/vectors/account/publication/subscription.vec` | Accepted empty and populated sets, exact bytes, capability and attempt boundaries, wrong recipient, duplicate and unsorted sets, oversized declarations, unknown fields and nonminimal bytes |
 | `crates/nsshared-control/tests/vectors/account/publication/snapshot-request.vec` | Snapshot poll requests, signing inputs and responses, including unknown snapshot extensions |
