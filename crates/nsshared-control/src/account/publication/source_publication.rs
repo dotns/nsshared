@@ -128,9 +128,11 @@ impl<'a> SourcePublication<'a> {
                 .map_err(|_| SourceError::Authority)?;
         }
         match (key.family, key.kind) {
-            (4, "exit-grants" | "subnet-routes" | "provider-mappings" | "exit-readiness")
-                if key.scope != "nodes" || current.source_node != current.recipient =>
-            {
+            (
+                4,
+                "exit-grants" | "subnet-routes" | "subnet-lan-dns" | "provider-mappings"
+                | "exit-readiness",
+            ) if key.scope != "nodes" || current.source_node != current.recipient => {
                 return Err(SourceError::Authority);
             }
             (3, "egress-grants") if key.scope != "egress" => {

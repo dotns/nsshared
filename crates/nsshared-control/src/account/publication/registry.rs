@@ -207,6 +207,12 @@ impl FamilyRegistry {
                 clears: "mappings",
             });
         }
+        if (family, kind) == (4, "subnet-lan-dns") {
+            return Some(ReplacementRule {
+                publication: "subnet-lan-dns",
+                clears: "literal-suffixes,directed-pairs",
+            });
+        }
         // Replacement also replaces v2 admission/class; v1 inherits neither.
         if (family, kind) == (4, "subnet-routes") {
             return Some(ReplacementRule {
@@ -283,6 +289,7 @@ pub fn publication_channel(family: u64, kind: &str) -> Option<PublicationChannel
         | (4, "exit-grants")
         | (4, "exit-readiness")
         | (4, "subnet-routes")
+        | (4, "subnet-lan-dns")
         | (4, "provider-mappings")
         | (5, "payer-bindings")
         | (8, "directory")
