@@ -284,3 +284,5 @@ Each task is a single line linking to its detail file. All detailed information 
 
 - [ ] [**20261125-0033-canonical-release-source Verify the canonical release source**](20261125-0033-canonical-release-source.md) `P1`
 - [x] [**Allow gateway certificate refusal observations**](20261125-2255-certificate-refusal-observation.md) `P1`
+
+- [ ] [**20261202-1446-r3-subnet-lan-dns-authority Define recipient-scoped R3 Subnet LAN DNS authority**](20261202-1446-r3-subnet-lan-dns-authority.md) `P0`
