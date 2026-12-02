@@ -516,13 +516,13 @@ optional or unbound subscription. The pair does not establish a session runtime,
 acceptance state, replay exemption or version reset, and does not replace per-key
 versions or withdrawal and failure tombstones.
 
-A subscriber that locally withdraws a source and drops its active witnesses
-must use a fresh `boot_nonce` when it re-subscribes with that source, even within
-the same process. The authority advances the version of every publication key
-it serves to that subscriber for the new boot. Reusing the previous nonce can
-yield snapshots at the retained versions. The [per-key floor rule](#decisions)
-refuses those duplicates after withdrawal, even if the same source binding
-has been re-admitted.
+A subscriber that locally withdraws a source must use a fresh `boot_nonce` when
+it re-subscribes with that source, even within the same process. For the new
+boot, the authority advances every publication key on all channels, exclusively
+for the subscriber's currently admitted sources. The new boot preserves all
+floors, and the delivery context refuses events from the old boot. A snapshot
+can restore state for the withdrawn source only at versions strictly above the
+[retained per-key floors](#decisions), even if the same binding is re-admitted.
 
 ### Service control field
 
