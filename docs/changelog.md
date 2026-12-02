@@ -1,3 +1,10 @@
+## 2026-12-02 [feature]
+
+Prepare 0.28.0 with additive Service lease refusal classification. Specify
+bounded publisher liveness after an authority restart so a consumer can renew
+before its publisher rebinds and re-establishes readiness. Checked-in wire
+formats and lease constants remain unchanged.
+
 ## 2026-11-30 [fix]
 
 Accept signed publication events issued up to 60 seconds, inclusive, ahead of
