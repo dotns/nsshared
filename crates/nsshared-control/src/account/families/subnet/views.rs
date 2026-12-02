@@ -284,7 +284,7 @@ pub(in crate::account) fn read_set(
     (0..count).map(|_| SubnetPrefix::read(input)).collect()
 }
 
-fn validate_identity(value: &Identity) -> Result<(), SubnetError> {
+pub(super) fn validate_identity(value: &Identity) -> Result<(), SubnetError> {
     IdentityKey::from_bytes(value)
         .map(|_| ())
         .map_err(|_| SubnetError::Identity)
