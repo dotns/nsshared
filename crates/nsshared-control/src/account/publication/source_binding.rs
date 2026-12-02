@@ -197,14 +197,14 @@ impl SignedSourceBinding {
 pub enum DeliveryContext {
     /// Authenticated subscription context.
     Stream {
-        /// Nonzero subscriber restart identity.
+        /// Nonzero subscription boot identity.
         boot_nonce: [u8; 16],
         /// Positive subscriber attempt.
         attempt_counter: u32,
     },
     /// Snapshot poll within an authenticated subscription context.
     Snapshot {
-        /// Nonzero subscriber restart identity.
+        /// Nonzero subscription boot identity.
         boot_nonce: [u8; 16],
         /// Positive subscriber attempt.
         attempt_counter: u32,

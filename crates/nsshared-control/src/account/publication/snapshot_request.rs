@@ -66,7 +66,7 @@ pub struct PublicationSnapshotRequest {
     pub subscriber: IdentityKey,
     /// Strictly sorted unique subscription-shaped authority entries.
     pub scopes: Vec<SubscriptionScope>,
-    /// Nonzero caller-supplied active subscription restart identity.
+    /// Nonzero caller-supplied boot identity of the active subscription.
     pub boot_nonce: [u8; 16],
     /// Positive checked logical subscription attempt; never a publication version.
     pub attempt_counter: u32,
