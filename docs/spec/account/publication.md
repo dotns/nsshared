@@ -524,6 +524,12 @@ floors, and the delivery context refuses events from the old boot. A snapshot
 can restore state for the withdrawn source only at versions strictly above the
 [retained per-key floors](#decisions), even if the same binding is re-admitted.
 
+When renewing retained publications for a subscriber restart, the producer must
+track the completed `boot_nonce` per `(recipient, producer, served_realm)` and
+advance the affected versions on the first successful capture under the new boot
+with an admitted source for that tuple, with no further boot-triggered advance
+required for later attempts under the same boot.
+
 ### Service control field
 
 `service_control` is null or the admitted-session tuple. Its `runtime_id` and
