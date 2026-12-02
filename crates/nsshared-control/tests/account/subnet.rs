@@ -12,3 +12,4 @@ mod readiness;
 mod readiness_publication;
 
 mod consumer;
+mod lan_dns;

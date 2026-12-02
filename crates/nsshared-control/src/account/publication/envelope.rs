@@ -424,6 +424,7 @@ pub fn decide_publication<'a>(
     if event.decode_profile_payload().is_err()
         || event.decode_grant_payload().is_err()
         || event.decode_consumer_subnet_payload().is_err()
+        || event.decode_subnet_lan_dns_payload().is_err()
         || event.decode_provider_mapping_payload().is_err()
         || event.decode_exit_readiness_payload().is_err()
         || event.decode_public_ingress_billing_payload().is_err()

@@ -144,6 +144,34 @@ impl PublicationEvent<'_> {
             .map_err(|_| PublicationError::Field)
     }
 
+    /// Decodes complete LAN DNS authority and checks its signed recipient and Network.
+    /// A withdrawal has a canonical payload with two empty lists.
+    ///
+    /// # Errors
+    /// Refuses partial, missing, invalid, or incorrectly scoped LAN DNS payloads.
+    pub fn decode_subnet_lan_dns_payload(
+        &self,
+    ) -> Result<Option<crate::account::subnet::SubnetLanDnsPublication>, PublicationError> {
+        let content = self.content();
+        if (content.key.family, content.key.kind) != (4, "subnet-lan-dns") {
+            return Ok(None);
+        }
+        if !content.complete
+            || content.channel != crate::account::publication::PublicationChannel::Snapshot
+            || content.key.scope != "nodes"
+        {
+            return Err(PublicationError::Scope);
+        }
+        let value = crate::account::subnet::SubnetLanDnsPublication::decode(content.payload)
+            .map_err(|_| PublicationError::Field)?;
+        if value.recipient != *content.key.recipient.as_bytes()
+            || value.network_id != *content.key.served_realm.as_bytes()
+        {
+            return Err(PublicationError::Scope);
+        }
+        Ok(Some(value))
+    }
+
     /// Compares routing collections against independently accepted identity and membership.
     /// Source signatures and pending delivery still require the source decision API.
     /// Empty withdrawals retain the same recipient, Network and source-scope fences.
@@ -157,7 +185,9 @@ impl PublicationEvent<'_> {
         let content = self.content();
         let scope = match (content.key.family, content.key.kind) {
             (3, "egress-grants") => "egress",
-            (4, "exit-grants" | "subnet-routes" | "provider-mappings") => "nodes",
+            (4, "exit-grants" | "subnet-routes" | "subnet-lan-dns" | "provider-mappings") => {
+                "nodes"
+            }
             _ => return Err(PublicationError::Field),
         };
         if content.key.recipient != recipient {
@@ -169,6 +199,11 @@ impl PublicationEvent<'_> {
             return Err(PublicationError::Scope);
         }
         self.decode_provider_mapping_payload()?;
+        if let Some(value) = self.decode_subnet_lan_dns_payload()?
+            && value.nsd_id != membership.nsd_id
+        {
+            return Err(PublicationError::Scope);
+        }
         if let Some(value) = self.decode_consumer_subnet_payload()?
             && (value.recipient() != *recipient.as_bytes()
                 || value.nsd_id() != membership.nsd_id
