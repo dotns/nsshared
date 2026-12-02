@@ -11,12 +11,15 @@ pub enum LeaseRefusalAction {
     Fence,
 }
 
-/// Classifies an exact M6 refusal code or a validated Node liveness refusal's
-/// `code.as_str()`. Unknown codes and empty input fence.
+/// Classifies the exact code of a decoded, authenticated and correlated refusal.
 ///
-/// The caller verifies and correlates the refusal, supplies epoch attribution
-/// when required, and checks current custody, grant facts and permit deadlines.
-/// Treat an untyped authenticated refusal as [`LeaseRefusalAction::Fence`].
+/// Unlisted M6 lease refusal codes return [`LeaseRefusalAction::Fence`].
+/// Pass a Node liveness `code.as_str()` only after decoding and validating
+/// the whole refusal and correlating it to the pending request. A Node liveness
+/// decode failure has no lease verdict and bypasses this classifier.
+///
+/// The caller supplies epoch attribution when required and checks current
+/// custody, grant facts and permit deadlines.
 #[must_use]
 pub fn classify_lease_refusal(code: &str) -> LeaseRefusalAction {
     match code {
