@@ -96,6 +96,15 @@ entry applies to the corresponding source or target publisher role, authenticate
 the peer by the signed identity and matches current policy and binding generations.
 
 NSD signs and publishes. NS Core accepts, joins and retires DNS authority.
-The existing transport carries the DNS payload and NSGW has no deployment
-delta for this path. The repository owners retain production implementation
-custody. The maintainer delegated the format decision to the acceptance agent.
+Each side checks local publisher custody and the exact admitted counterpart
+route applicable to its role. A publisher-owned reference is verified against
+its signed provider mapping and binding, not treated as a local consumer route.
+
+The current managed UDP client uses a legacy Node IPv4 address in its
+request fingerprint. R3 must select the endpoint from the authenticated
+Network peer and bind the request and reply to the ordered route references
+and the pair generation. A remote legacy address cannot supply R3 peer
+identity. Existing WireGuard and relay carriers carry this exchange. NSGW has
+no deployment delta for this path. The repository owners retain production
+implementation custody. The maintainer delegated the format decision to the
+acceptance agent.
