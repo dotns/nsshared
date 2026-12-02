@@ -55,7 +55,7 @@ pub struct PublicationSubscriptionRequest {
     /// Sorted unique scope indices requesting family 7 public-edge content.
     /// With public_ingress_usage_v1 these also opt into its separate billing kind.
     pub public_ingress: Vec<u32>,
-    /// Caller-supplied nonzero restart identity; uniqueness is external.
+    /// Caller-supplied nonzero subscription boot identity. The caller ensures uniqueness.
     pub boot_nonce: [u8; 16],
     /// Positive checked logical attempt number; no publication version meaning.
     pub attempt_counter: u32,

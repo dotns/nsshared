@@ -1504,6 +1504,28 @@ custody change, ownership conflict or explicit stop ends it. New-epoch
 readiness then uses the new grant. A genuinely omitted or withdrawn route,
 `stale-proposal` or `stale-snapshot` retains its immediate fencing effect.
 
+Source authentication carry applies to `machine.auth` for the shared gateway
+Egress contribution and other publication sources whose authentication
+requires a runtime. Nodes-scope `machine.auth` has no runtime precondition
+and gains no retryable 503 response under this rule.
+
+For these runtime-dependent sources, NSD classifies the authentication result
+as follows.
+
+- **HTTP 200** requires a runtime bound under the current authority epoch or
+  an earlier one, before its original deadline, with all other authentication
+  facts unchanged and valid. Carry returns the same signed source binding,
+  extends no deadline, performs no rebind and issues no grant.
+- **HTTP 503** is retryable and applies only at or after the original runtime
+  deadline, with all other conditions for carry still met. The caller retains
+  the source and existing grants, honors the grants' original deadlines, and
+  retries without withdrawing or renewing either.
+- **HTTP 403** applies immediately when any condition other than the deadline
+  fails, including a runtime bound under a later epoch, a stopped, superseded
+  or recovery-required runtime, a runtime ownership conflict, changed source
+  authority or custody, changed credentials, or a revoked source. An elapsed
+  deadline does not change this result.
+
 An epoch advance alone leaves an issued consumer permit or publisher listener
 validity usable for the same NSD id, Network, subject, runtime custody and
 grant facts. The client retains the issuing epoch and original local deadline
