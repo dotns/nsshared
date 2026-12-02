@@ -689,6 +689,22 @@ identical. It also discards a receipt superseded by a later applied heartbeat.
 Only a receipt that passes these checks advances the local deadline. The
 heartbeat acknowledgement describes only its own renewal.
 
+The Service authority epoch fences the older NSD process from accepting
+control mutations or issuing grants. A new authority starts with a new epoch
+and does not restore old grants. On an authenticated epoch advance with
+unchanged custody and ownership, the client rebinds the same runtime in place
+and retires old-epoch control sessions and pending replies. It re-establishes
+admission for the new bind and reopens the affected Service sessions before
+renewing under the new epoch. A bind, heartbeat or session open by itself
+grants no Service traffic.
+
+This rebind preserves the data plane, its peers, and existing Exit and relay
+sessions. Service, Egress, Node-to-Node and Exit traffic can continue under
+their existing admission while the applicable permits remain usable under
+the [unary lease rules](#unary-operation). A custody change or runtime
+ownership conflict ends the affected permits and follows the runtime
+replacement path.
+
 ### Signed Node liveness refusals
 
 `NodeLivenessRefusal` is a separate version-1 negative receipt. Its exact
@@ -1363,14 +1379,38 @@ fabricated. `publisher-not-ready` is a signed failure for LeaseAcquire only.
 It is bound to the pending proof by the request ID and outer nonce. A typed
 negative lease result carries no publisher incarnation.
 
-Only an authenticated fence in the renewal path ends a live consumer permit
-before its deadline. A local timeout or a signed `storage-unavailable` or
-`authority-unavailable` refusal supplies no fence for the existing permit.
-The consumer may continue using that permit while its binding is current
-and until its original deadline. Only a successful, validated renewal may
-extend that deadline. The same timing applies to publisher readiness: an
-authenticated refusal that fences the lease ends readiness immediately. An
-unanswered renewal leaves each permit or readiness lease at its own deadline.
+Under Stage 3, an authority epoch advance alone leaves an issued consumer
+permit or publisher listener validity usable for the same NSD id, Network,
+subject, runtime custody and grant facts. These facts include the authorized
+binding, listener and publisher incarnation. The client retains each permit's
+issuing epoch and original local deadline on a suspend-inclusive monotonic
+clock. Rebind, retry and reconnect leave that deadline fixed. At the deadline
+the client denies new and existing flows under the old permit, including
+after resume, even if renewal is still pending.
+
+Apply the following rules to an authenticated, correlated refusal for the
+affected renewal. The rules cover both an Error and a typed negative lease
+result where that form is defined.
+
+| Refusal | Client action |
+| --- | --- |
+| `stale-epoch` | Rebind, then renew. Carry an otherwise valid permit to its original local deadline while rebinding. |
+| `stale-runtime` or `stale-session` | Rebind, then renew only when authenticated evidence ties the refusal to that epoch advance with unchanged custody and grant facts. Otherwise fence now. |
+| `unauthorized`, `stale-listener`, `publisher-not-ready` for a different publisher incarnation, `lease-expired`, or another definitive refusal of the current permit | Fence now. End the affected consumer permit and its flows, or publisher listener validity, immediately. |
+| `authority-unavailable` or `storage-unavailable` | Retry while the relevant binding is current. Any existing permit keeps its original local deadline. |
+
+An ordinary non-bootstrap Error echoes the request epoch. Use the
+authenticated current epoch from rebind or other trusted control evidence
+to establish the advance. An uncorrelated reply or local timeout has no
+lease effect. While rebind is pending, an authenticated withdrawing snapshot,
+a change in grant facts or custody, or an ownership conflict still fences
+the affected permit immediately.
+
+Once rebound, renew against the current session and the required applied
+snapshot and listener proofs. A validated new-epoch grant replaces the old
+permit with its own deadline computed from the new request's original
+timing anchor and its issued lifetime, even if that deadline is earlier.
+Replies from retired epochs or sessions cannot renew or restore a permit.
 
 Once NSD decides a refusal, an error in a later optional step must preserve the
 decided refusal. If producing the carried successor head fails, NSD returns
@@ -1513,8 +1553,8 @@ A successful lease of 30 seconds or less keeps the existing renewal cadence,
 with caps of 10 seconds for Node consumers and 5 seconds for Node publishers and
 gateways. Renewal scheduling leaves the lease deadline unchanged.
 
-Epoch fencing remains in force for consumer permits and publisher readiness.
-Carrying either across an authority epoch change belongs to Stage 3.
+The [unary lease rules](#unary-operation) also apply to long leases carried
+across an authority epoch advance.
 
 ### Carried successor head
 

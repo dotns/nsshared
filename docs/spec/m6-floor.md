@@ -8,6 +8,23 @@ runtime generation and identifier. The existing authenticated M6
 `service.control.v1` carrier transports `report.replace`; this extension adds
 neither another operation nor another authority source.
 
+## Authority restart
+
+This is an English translation of the M6 service contract failure table's
+restart row in the Node repository (`docs/plan/20261017-m6-service-contract.md`,
+section 6).
+
+> **B authority restart** | The authority advances the epoch. Old grants are
+> not restored. The authority retains resources, ports and counters. Nodes may
+> use at most the remaining lifetime of their old local permission.
+
+The [Stage 3 unary lease rules](account/control.md#unary-operation) require the
+client to keep an otherwise valid old-epoch permit to its original local
+deadline while it rebinds and renews. This supersedes the immediate client
+cutover on observing a new epoch in section 4.4 of the historical M6 contract.
+An authenticated withdrawal or refusal that fences the permit still takes
+effect immediately. The epoch remains the authority's fencing token.
+
 ## Content and compatibility
 
 `ReportContent`, `ReportReplace` and declaration encodings are unchanged,
