@@ -77,6 +77,13 @@ Independent Python vectors in `account/subnet/readiness` cover all hashes, compl
 - Genuine no-op local reconciliation never alters provider proof/intent/incarnations. Healthy no-op gateway reapplication preserves continuous installation ID/binding generation/guards, and is classified before destructive deny/restage. A new ticket/progress callback alone does not emit NotInstalled. Old AppliedCoverage alone is insufficient after failure. Real teardown, cancellation, uncertainty or authority/effect loss invalidates immediately, even if final values later match; no debounce or last-good latch.
 - Client retains a typed source-owned observation outside CandidateView/capture/grant authority, rechecks current owner/selection before and after projection, and evaluates provider independently of PathApplication.applied/receipt-map/installer. Missing authority/freshness yields unavailable; current authority without exact live proof yields not_confirmed; exact current proof yields confirmed. Local applied remains truthful, including the separately owned receipt-only issue. That repair is parallel, not a prerequisite for provider-only stability; combined continuous-stability claims require it.
 
+After an NSD restart, provider confirmation is re-established from the current
+challenge and installation evidence. Ordinary host Exit forwarding in ns and
+provider packet admission in nsgw use their existing route and grant state.
+Provider confirmation reports readiness for that path. The explicit proxy
+Exit in ns also requires a live confirmation to accept a connection and keep
+its flows admitted.
+
 ## Dedicated ns query contract
 
 CLI `ns exit status --json` uses api_version 6. Dedicated private operation `exit_provider_status_v1` and additive FFI `ns_engine_exit_provider_status_json_v1` return api_version 1 with the same fields and meaning. FFI signature is `char *ns_engine_exit_provider_status_json_v1(struct NsEngineHandle *handle, const char *request_json_utf8)`; strict request JSON is `{api_version:1, network:string|null}` with the existing membership selector semantics (omitted network is equivalent to null). Returned strings use `ns_string_free`, failures return null and set last error; ABI remains 5. Capability is `exit-provider-status-v1`. Existing status/info, config/candidates/select/clear products and symbols remain unchanged. Select success means command commitment; traffic readers explicitly poll the new query.
@@ -87,7 +94,7 @@ Exact output keys (strict, all required):
 `{api_version, node_route, path_readiness, default_available, provider_readiness, provider_confirmation}`.
 `node_route` is the unchanged existing NodeRouteStatus v1 object, including actual Default discriminator and selection/receipt/generation. `path_readiness` is unchanged `applied|not_applied`; `default_available` is the actual boolean. `provider_readiness` is `unavailable|not_confirmed|confirmed`. `provider_confirmation` is null unless confirmed, otherwise a strict object:
 `{selection_id:lowercase_hex_16_bytes, selection_generation:u64, provider:lowercase_hex_32_bytes, provider_incarnation:lowercase_hex_16_bytes, report_generation:u64, valid_until_unix_ms:u64}`.
-All summary fields derive from the same current accepted proof. Do not expose raw reports, capabilities or host diagnostics. A first-traffic gate requires current command Committed, local applied and provider confirmed for the exact requested selection/generation in one coherent query; no fallback or quiet window. Later receipt-only Pending neither withdraws remote proof nor reconnects/reselects established traffic.
+All summary fields derive from the same current accepted proof. Do not expose raw reports, capabilities or host diagnostics. A caller waiting for readiness before sending traffic checks current command Committed, local applied and provider confirmed for the exact requested selection/generation in one coherent query. Later receipt-only Pending neither withdraws remote proof nor reconnects/reselects established traffic.
 
 Rust storage detail: `ExitInstallStatus::Installed.binding` is `Box<ExitBindingReceipt>` to avoid a large enum; the wire encoding above is unchanged.
 
