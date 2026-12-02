@@ -689,6 +689,10 @@ identical. It also discards a receipt superseded by a later applied heartbeat.
 Only a receipt that passes these checks advances the local deadline. The
 heartbeat acknowledgement describes only its own renewal.
 
+A signed Node liveness refusal that fails to decode is a protocol failure.
+Existing presence and lease deadlines still apply. See
+[Signed Node liveness refusals](#signed-node-liveness-refusals).
+
 See [Authority restart and permit continuity](#authority-restart-and-permit-continuity)
 for runtime rebind and publisher liveness across an epoch advance.
 
@@ -737,10 +741,12 @@ The typed code determines the [lease action](#lease-refusal-actions).
 M6 stale refusal to the same epoch advance.
 An unavailable authority remains HTTP 503 with no `NodeLivenessRefusal` and no
 invented revocation claim. Invalid or untrusted requests retain existing HTTP
-security behavior; no unauthenticated receipt is synthesized. A missing,
-malformed, unknown or status-mismatched reply is a protocol failure, never a
-guessed recoverable or permanent Account verdict. Elapsed client time and reason
-substrings supply no authority.
+security behavior; no unauthenticated receipt is synthesized. A missing or
+status-mismatched reply or a signed refusal that fails to decode is a
+protocol failure with no verdict and no lease effect. Decode failures include
+an unknown code or reason, an illegal code/reason pair, or noncanonical
+encoding. Keep the Network owner open and let existing presence and lease
+deadlines govern. Elapsed client time and reason substrings supply no authority.
 
 NSD authenticates the request against persisted Node membership custody and
 classifies refusal under its locked current business/enrollment and runtime
@@ -1380,12 +1386,16 @@ the bare `publisher-not-ready` refusal.
 
 ### Lease refusal actions
 
-Pass the exact validated M6 code or the correlated Node liveness
-`code.as_str()` to `nsshared_control::service::classify_lease_refusal`.
-For either form of `publisher-not-ready`, pass `PUBLISHER_NOT_READY`. Treat
-an untyped authenticated refusal as `Fence`. These actions cover a refusal
-affecting a permit, including an M6 Error or negative lease result where
-defined. They do not classify successful replies or transport failures.
+For a decoded, authenticated and correlated M6 lease operation refusal,
+pass the exact code to `nsshared_control::service::classify_lease_refusal`.
+This includes a decoded Error or negative lease result where defined. For
+either form of `publisher-not-ready`, pass `PUBLISHER_NOT_READY`.
+
+For Node liveness, pass `code.as_str()` only after the whole refusal decodes
+and passes authentication and correlation. A
+[liveness protocol failure](#signed-node-liveness-refusals) bypasses the
+classifier and leaves the lease and Network owner governed by their existing
+presence and deadlines.
 
 | Refusal code | Action |
 | --- | --- |
@@ -1424,7 +1434,7 @@ defined. They do not classify successful replies or transport failures.
 | `runtime_rebind_required` (`lease_elapsed` or `authority_epoch_changed`) | `RebindThenRenew` |
 | `runtime_conflict` (`runtime_stopped` or `runtime_superseded`) | `Fence` |
 | `authority_revoked` (`authority_changed`) | `Fence` |
-| Other or unknown code, or untyped authenticated refusal | `Fence` |
+| Other code in a decoded M6 lease operation refusal | `Fence` |
 
 - `RebindThenRenew` triggers rebind and renewal. A still-valid permit
   carries only while the identity, custody, ownership and grant facts hold.
@@ -1491,6 +1501,8 @@ reconnect leave that deadline fixed. At the deadline the client denies new and
 existing flows under the old permit, including after resume. An authenticated
 withdrawing snapshot, a change in grant facts or custody, an ownership conflict
 or a fencing refusal ends the affected permit or validity immediately.
+A Node liveness refusal decode failure leaves the existing lease and
+Network owner in place, subject to their normal presence and deadline checks.
 
 The eligible client rebinds the same runtime in place, retires old control
 sessions and pending replies, re-establishes admission for the new bind,
