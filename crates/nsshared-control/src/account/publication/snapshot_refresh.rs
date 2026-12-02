@@ -68,7 +68,7 @@ crate::account::contract_error!(SnapshotRefreshError);
 /// source_binding_digest, sequence]`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SnapshotRefresh {
-    /// Active subscription restart identity.
+    /// Active subscription boot identity.
     pub boot_nonce: [u8; 16],
     /// Active subscription attempt.
     pub attempt_counter: u32,
