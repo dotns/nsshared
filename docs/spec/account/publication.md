@@ -479,7 +479,7 @@ The request has exactly nine elements; the old eight-element form is retired and
 | scopes | At most 32 (`publication::MAX_SUBSCRIPTION_SCOPES`) `SubscriptionScope` entries |
 | capabilities | At most 64 sorted unique tokens, each 1 to 64 ASCII bytes matching `[a-z0-9._-]+` |
 | public_ingress | Strictly increasing array of at most 32 zero-based indices into scopes |
-| boot_nonce | Nonzero 16-byte restart identity |
+| boot_nonce | Nonzero 16-byte subscription boot identity |
 | attempt_counter | Positive u32 logical stream attempt |
 | service_control | Null, or the typed seven-element admitted-session tuple (`control::ServiceControlBinding`) defined in [control](control.md) |
 
@@ -508,12 +508,21 @@ Empty arrays request no corresponding scopes or capabilities.
 ### Correlation fields
 
 `boot_nonce` and `attempt_counter` are required. The caller supplies a fresh nonce
-on each restart, begins the attempt counter at one, reuses the pair across endpoint
-fallbacks and increments the counter without wrapping for each outer reconnect.
-Exhaustion fails closed. The codec validates the parts but cannot prove restart
-uniqueness. There is no optional or unbound subscription. The pair does not
-establish a session runtime, acceptance state, replay exemption or version reset,
-and does not replace per-key versions or withdrawal and failure tombstones.
+on each restart and begins the attempt counter at one for each fresh nonce. It
+reuses the pair across endpoint fallbacks and increments the counter without
+wrapping for each outer reconnect within the same boot. Exhaustion fails closed.
+The codec validates the parts but cannot prove nonce uniqueness. There is no
+optional or unbound subscription. The pair does not establish a session runtime,
+acceptance state, replay exemption or version reset, and does not replace per-key
+versions or withdrawal and failure tombstones.
+
+A subscriber that locally withdraws a source and drops its active witnesses
+must use a fresh `boot_nonce` when it re-subscribes with that source, even within
+the same process. The authority advances the version of every publication key
+it serves to that subscriber for the new boot. Reusing the previous nonce can
+yield snapshots at the retained versions. The [per-key floor rule](#decisions)
+refuses those duplicates after withdrawal, even if the same source binding
+has been re-admitted.
 
 ### Service control field
 
@@ -593,7 +602,7 @@ nonzero. The payload (`publication::SnapshotRefresh`) is:
 
 | Field | Rule |
 | --- | --- |
-| boot_nonce | Nonzero 16 bytes, the active subscription's restart identity |
+| boot_nonce | Nonzero 16 bytes, the active subscription's boot identity |
 | attempt_counter | Positive u32, the active subscription attempt |
 | served_realm | Canonical RealmId text of one requested scope |
 | scope | Scope text of the same requested scope |

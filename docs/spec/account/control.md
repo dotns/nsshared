@@ -1504,6 +1504,13 @@ custody change, ownership conflict or explicit stop ends it. New-epoch
 readiness then uses the new grant. A genuinely omitted or withdrawn route,
 `stale-proposal` or `stale-snapshot` retains its immediate fencing effect.
 
+`machine.auth` carries an unchanged publication source across an authority
+epoch advance. The new authority accepts the source while its runtime remains
+within its original deadline, even if the runtime is still bound to an earlier
+epoch. If only runtime liveness has lapsed, source authentication returns a
+retryable unavailable response (HTTP 503). HTTP 403 remains reserved for a
+genuine refusal based on current source authority or custody.
+
 An epoch advance alone leaves an issued consumer permit or publisher listener
 validity usable for the same NSD id, Network, subject, runtime custody and
 grant facts. The client retains the issuing epoch and original local deadline
