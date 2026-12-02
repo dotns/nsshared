@@ -8,6 +8,9 @@ runtime generation and identifier. The existing authenticated M6
 `service.control.v1` carrier transports `report.replace`; this extension adds
 neither another operation nor another authority source.
 
+See [Authority restart and permit continuity](account/control.md#authority-restart-and-permit-continuity)
+for the M6 restart row and the Stage 3 producer and client lease rules.
+
 ## Content and compatibility
 
 `ReportContent`, `ReportReplace` and declaration encodings are unchanged,
