@@ -1,5 +1,26 @@
 ## 2026-12-03 [fix]
 
+Treat a signed `lease.results` reply with an invalid item as `Unbatch`, as
+for an undecodable item. An item above the request's ceiling, an item for
+another Service, `consumer_seq` or snapshot, or items out of request order
+still refused the whole reply with batch support kept, so an authority whose
+batch path was wrong in this way made the caller send the same batch again
+and up to 16 Services lapsed. `validate_unary_reply` now returns the new
+`ServiceControlError::LeaseBatchReply` for such a reply when it is
+authenticated and correlated with the pending batch and has one entry per
+Service. It boxes the refusal the reply would otherwise get (`LeaseBound`,
+`Context`, or `Message` for order and repeated Services).
+`ServiceControlError::lease_batch_action` maps it to
+`LeaseBatchRefusalAction::Unbatch`; the caller does not accept the other items
+and sends each Service in its own request, where only the wrong Service gets
+no verdict. Unsigned or uncorrelated replies and a different item count still
+give `None`. A batch reply above the ceiling now gives
+`LeaseBatchReply(LeaseBound)` instead of `LeaseBound`; single-Service replies
+are unchanged. The error enum is `#[non_exhaustive]`, so the change is
+additive.
+
+## 2026-12-03 [fix]
+
 Treat a signed `lease.results` reply with an undecodable item as `Unbatch`.
 One item with an unknown code from a newer authority, or a malformed item,
 made the whole reply invalid; the caller formed the same batch again within
