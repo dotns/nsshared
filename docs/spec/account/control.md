@@ -1777,27 +1777,35 @@ permit or readiness lease. The caller must still check current custody and
 session before applying the result.
 
 The publisher deadline that bounds consumer grants and keeps the route Ready
-is the newest deadline NSD has committed for the listener: the deadline of
-the grant NSD issued on the latest accepted `ListenerReady` or `LeaseRefresh`.
-It is not the last deadline the publisher acknowledged by accepting a reply.
-The publisher's retained deadline in
+is the deadline of the newest confirmed publisher grant for the listener. A
+`ListenerReady` grant is unconfirmed: it keeps no route Ready and bounds no
+consumer grant until a `LeaseRefresh` confirms it. Each accepted
+`LeaseRefresh` confirms the session's latest grant and extends it in place to
+the deadline NSD committed for that refresh. The bound is that committed
+deadline, not the last deadline the publisher acknowledged by accepting a
+reply. The publisher's retained deadline in
 [Authority restart and permit continuity](#authority-restart-and-permit-continuity)
-is the same committed deadline. After a lost `LeaseRefresh` reply, or a
-publisher stop between NSD's commit and the reply, the publisher keeps its
+is the same committed deadline.
+
+After a lost `LeaseRefresh` reply, or when the publisher process ends between
+NSD's commit and the reply without an explicit stop, the publisher keeps its
 earlier listener validity while NSD keeps the route Ready and can issue new
-consumer grants up to the committed deadline. The route and new consumer
-grants can therefore stay Ready for up to one publisher renewal interval past
-the publisher's own listener validity. This widens no authorization:
+consumer grants up to the committed deadline. Each lost reply lets the route
+and new consumer grants stay Ready for up to one publisher renewal interval
+past the publisher's own listener validity. Across consecutive lost replies
+they stay Ready no later than the committed deadline, so the window is
+bounded by the lease duration of the last committed grant. This widens no
+authorization:
 
 - the publisher enforces its own listener validity and refuses flows past it;
 - usage is billed from carried traffic, not from issued grants;
 - every fence still acts at once, including withdrawal, a fencing refusal,
-  authorization loss, a custody change, an ownership conflict and explicit
+  authorization loss, a custody change, an ownership conflict and an explicit
   stop.
 
 As under Stage 3, NSD does not cut consumer grants or the route early because
 a reply went unacknowledged, and gives no consumer grant more than the
-committed publisher deadline.
+committed deadline of the confirmed publisher grant.
 
 Requests can proceed while a heartbeat receipt is pending, lost or delayed.
 Requests that omit the ceiling receive at most 30,000 ms even after runtime
