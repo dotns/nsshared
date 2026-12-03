@@ -642,23 +642,49 @@ carrier. Refusals are typed by `publication::SnapshotRefreshError`: `Contract`,
 capability list ([control](control.md#information-exchange)). The declaration is
 a producer guarantee and, like every capability, grants nothing. For every
 subscription that declares `snapshot_refresh_v1`, a declaring producer sends a
-refresh for a requested scope within 2 seconds after it commits a change to any
-Snapshot-channel key that a `config.snapshot` poll of that scope would return.
-Two cases are exempt:
+refresh for a requested scope within 2 seconds after any of its instances
+commits a change to any Snapshot-channel key that a `config.snapshot` poll of
+that scope would return. Two cases are exempt:
 
 - `node-l3`, whose changes the stream signals with `policy-version`;
-- keys whose producer still owes the attempt its boot delivery. The refresh the
-  producer sends once that delivery settles covers them.
+- keys of a source whose first delivery for the attempt is still pending after
+  the stream opened (a deferred capture). The baseline refresh, which the
+  producer sends once that delivery settles, covers them.
 
 A subscription that does not declare `snapshot_refresh_v1` receives no refresh,
 whatever the producer declares.
+
+The 2-second bound applies to a producer serving normally. Under overload a
+refresh can arrive later, but the producer still sends it while the stream
+lives, and the subscriber's safety-net poll bounds the delay.
+
+The guarantee covers committed changes. Content that changes with time or
+through writes outside the key, without a new committed version of the key,
+is not covered. Examples are an Exit readiness confirmation reaching its
+`valid_before`, a directory binding that stops being live, and an organization
+status change that alters what a poll selects. Consumers enforce signed
+deadlines such as `valid_before` locally, and such a change can take up to the
+safety-net period to appear in a poll. When the producer commits a new version
+for such a change, as it does when it re-projects Exit readiness, that commit
+is covered like any other.
+
+The declaration is a property of the deployment. A producer declares it only
+while every instance that can answer `info.get`, serve the subscriber's stream
+or commit Snapshot-channel keys for it honors the guarantee; during a rolling
+deploy it withholds the declaration until all of them do. A subscriber that
+reads an `info.get` response without the declaration returns to its existing
+poll period.
 
 A subscriber that has authenticated the declaration in the signed `info.get`
 response of its current NSD endpoint may lengthen its periodic poll to a safety
 net, recommended 120 seconds. It must still poll on every accepted refresh,
 on every accepted `policy-version`, for readiness and for capture retries
-([Early Service replay](#early-service-replay)). Refreshes travel in order on
-the subscription stream, so a refresh is lost only with the stream, and a poll
+([Early Service replay](#early-service-replay)). A subscriber that receives a
+refresh before it accepts the first Snapshot of the attempt, and so ignores or
+defers it, polls once more right after accepting that Snapshot; the first poll
+may have read before the change the refresh announced. Refreshes travel in
+order on the subscription stream, so apart from such an early refresh, which
+that extra poll covers, a refresh is lost only with the stream, and a poll
 never outlives its stream. A reconnect starts a new attempt, whose first
 Snapshot is a full poll. The subscriber reads the declaration again after an
 endpoint, authority or epoch change. Without the declaration the rules above
