@@ -223,3 +223,37 @@ fn shorter_delays_pull_the_group_forward() {
     // One request every 20 seconds, instead of three requests per cycle.
     assert_eq!(batches, 10);
 }
+
+#[test]
+fn request_level_codes_concern_shared_facts_only() {
+    use nsshared_control::service::{LEASE_BATCH_REQUEST_CODES, is_lease_batch_request_code};
+    for code in LEASE_BATCH_REQUEST_CODES {
+        assert!(is_lease_batch_request_code(code));
+        // Every request-level code keeps its single-Service classification.
+        assert_eq!(
+            classify_lease_batch_refusal(code),
+            match *code {
+                "unsupported-field" | "unsupported-version" | "invalid-encoding" => {
+                    LeaseBatchRefusalAction::Unbatch
+                }
+                _ => LeaseBatchRefusalAction::Each(classify_lease_refusal(code)),
+            }
+        );
+    }
+    for code in [
+        "stale-refresh",
+        "stale-proposal",
+        "digest-conflict",
+        "stale-snapshot",
+        "stale-listener",
+        "lease-expired",
+        "state-inconsistent",
+        "port-unavailable",
+        "enforcement-not-applied",
+        "publisher-not-ready",
+        "",
+        "future-code",
+    ] {
+        assert!(!is_lease_batch_request_code(code), "{code}");
+    }
+}

@@ -14,6 +14,13 @@ falls back to single-Service requests during a rolling upgrade.
 - `select_lease_batch` aligns renewals: a batch is sent when its earliest
   Service is due and takes the Services due within 30 seconds, so no
   renewal is late.
+- A Service with an unanswered logical request stays out of new requests.
+- A request-level Error for a batch must use one of
+  `LEASE_BATCH_REQUEST_CODES`. `validate_unary_reply` refuses any other code,
+  so a Service-specific refusal cannot fence a whole batch.
+- `Unbatch` follows only a signed decoder refusal or an unsigned HTTP 4xx.
+  Batches are re-enabled only after the endpoint, authority or epoch
+  changes.
 - Authorities opt in through `validate_unary_request_batch` and the
   `PendingRequest` batch constructors. The existing entry points keep
   refusing batches.

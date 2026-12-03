@@ -617,3 +617,50 @@ proptest! {
         }
     }
 }
+
+/// A Service-specific code answering a whole batch would fan one Service's
+/// refusal out to every Service; such a reply carries no verdict.
+#[test]
+fn item_only_codes_never_fail_a_whole_batch() {
+    let vectors = nsshared_testkit::vectors!("account/control/service-control");
+    let mut checked = 0;
+    let mut accepted = Vec::new();
+    for v in vectors.iter().filter(|v| {
+        v.name()
+            .starts_with("lease-batch-reply-item-code-as-error-")
+    }) {
+        let node = IdentityKey::from_bytes(&v.hex_array("node")).unwrap();
+        let authority = IdentityKey::from_bytes(&v.hex_array("authority")).unwrap();
+        let node_pins = EnvelopePins::intersect(&[v.get("node_pin").into()], &[]).unwrap();
+        let authority_pins =
+            EnvelopePins::intersect(&[v.get("authority_pin").into()], &[]).unwrap();
+        let request_expected = EnvelopeExpectation {
+            pins: &node_pins,
+            direction: EnvelopeDirection::Request,
+            recipient: authority,
+            kind: SERVICE_CONTROL,
+            now_seconds: 100,
+            previous_acceptance_seconds: None,
+        };
+        let expected = EnvelopeExpectation {
+            pins: &authority_pins,
+            direction: EnvelopeDirection::Response,
+            recipient: node,
+            kind: SERVICE_CONTROL,
+            now_seconds: 100,
+            previous_acceptance_seconds: None,
+        };
+        let request = BootstrapEnvelope::decode(&v.hex("request")).unwrap();
+        let pending = PendingRequest::from_envelope_batch(&request, &request_expected).unwrap();
+        let reply = BootstrapEnvelope::decode(&v.hex("bytes")).unwrap();
+        checked += 1;
+        if validate_unary_reply(&reply, &expected, &pending).is_ok() {
+            accepted.push(v.name().to_owned());
+        }
+    }
+    assert_eq!(checked, 7);
+    assert!(
+        accepted.is_empty(),
+        "accepted as whole-batch failures: {accepted:?}"
+    );
+}

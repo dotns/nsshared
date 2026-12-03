@@ -6,7 +6,11 @@ use super::{LEASE_BATCH_WINDOW_MS, MAX_LEASE_BATCH};
 ///
 /// `due_ms[i]` is Service `i`'s own renewal time under the existing lease
 /// schedule, on the caller's monotonic clock. A Service that needs its
-/// first lease is due immediately. All entries must share one Network,
+/// first lease is due immediately. The caller MUST leave out every Service
+/// that has an unanswered logical request, including one awaiting a retry:
+/// one logical request per Service at a time. Selecting it again would send
+/// a higher `consumer_seq`, and a late retry of the older request would then
+/// get `stale-refresh`, which fences a valid permit. All entries must share one Network,
 /// Service session, applied snapshot, lease ceiling and stream attestation
 /// reference, because one acquire carries one of each.
 ///

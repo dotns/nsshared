@@ -1907,9 +1907,13 @@ and no rule depends on the consumer's own lifetime cap.
   process that can receive the caller's requests implements batches. During a
   rolling upgrade it withholds it until the last one does.
 - The caller sends a batch only after authenticating that support for the
-  current endpoint, authority and epoch. It re-establishes support after any
-  of them changes. Without verified support it sends exactly one Service per
-  `LeaseAcquire`.
+  current endpoint, authority and epoch. Without verified support it sends
+  exactly one Service per `LeaseAcquire`.
+- After `Unbatch` (below), the caller sends single-Service requests to that
+  endpoint until the endpoint, authority or epoch changes. Only then may a
+  fresh signed `info.get` re-enable batches. Reading `info.get` again for the
+  same endpoint, authority and epoch does not, so a routed endpoint that
+  advertises support wrongly costs at most one refused batch per epoch.
 
 **Request.** A batch is a `LeaseAcquire` with 2 to 16 Services
 (`MAX_LEASE_BATCH`), each with a distinct `ServiceRef`. It keeps the existing
@@ -1962,11 +1966,28 @@ never receives `lease.results`.
   a successor head. A consumer that needs the carried head for a Service
   sends that Service in a single-Service request.
 - **Request level.** A failure of the request's shared facts is one signed
-  M6 Error for the whole batch. These include the encoding, the signer, the
+  M6 Error for the whole batch. These are the encoding, the signer, the
   runtime, epoch or session, the stream attestation, and authority or storage
-  availability. `publisher-not-ready` is never a request-level Error for a
-  batch, and `PublisherNotReady` never answers a batch. The caller classifies
-  the code with `classify_lease_batch_refusal`:
+  availability.
+  - The code must be one of `LEASE_BATCH_REQUEST_CODES`:
+    `unsupported-version`, `unsupported-field`, `invalid-encoding`,
+    `unauthorized`, `stale-runtime`, `stale-epoch`, `stale-session`,
+    `runtime-recovery-required`, `storage-unavailable`,
+    `authority-unavailable`, `counter-exhausted`, `scope-mismatch`,
+    `stream-not-attested` and `stream-attestation-stale`. The two stream
+    codes also require the batch to carry a reference.
+  - The authority MUST answer every Service-specific outcome as that
+    Service's item, even when it decides every Service the same way. This
+    covers `stale-refresh`, `digest-conflict`, `stale-proposal`,
+    `stale-snapshot`, `stale-listener`, `lease-expired`, `state-inconsistent`,
+    `port-unavailable` and `publisher-not-ready`.
+  - `validate_unary_reply` refuses a request-level Error with any other code
+    for a batch. Such a reply carries no verdict and has no lease effect, like
+    an uncorrelated reply, so one Service's refusal can never fence the other
+    Services of the batch. `PublisherNotReady` never answers a batch.
+
+  The caller classifies an accepted request-level code with
+  `classify_lease_batch_refusal`:
   - `unsupported-field`, `unsupported-version` and `invalid-encoding` give
     `Unbatch`. The authority did not accept the batch form. The caller
     withdraws its verified batch support for the endpoint, keeps every permit
@@ -1975,9 +1996,13 @@ never receives `lease.results`.
     of these codes, the normal `Fence` applies.
   - Every other code gives `Each(action)`, the action `classify_lease_refusal`
     gives for that code, applied to every Service of the batch.
-  - An unsigned carrier failure, such as HTTP 400 from an authority without
-    batch support, has no lease effect, as before. The caller also handles it
-    as `Unbatch`.
+  - A definite unsigned refusal of the request has no lease effect, as
+    before, and the caller also handles it as `Unbatch`. This means an HTTP
+    4xx status from the carrier; an authority without batch support answers a
+    batch with HTTP 400. Only these statuses and the three signed codes above
+    trigger `Unbatch`. A timeout, a transport error or an HTTP 5xx status
+    leaves batch support in place. The caller retries that logical request
+    unchanged, as for any unanswered request.
 
 **Idempotency and retries.** A batch is one logical request. It has one
 `request_id` and one fresh, persisted `consumer_seq` from the scope/runtime
@@ -2014,6 +2039,12 @@ single-Service result for that Service:
 
 **Aligning renewals.** Each Service keeps its own renewal time under the
 existing schedule. A Service that needs its first lease is due immediately.
+The caller MUST keep one logical request per Service at a time. A Service
+with an unanswered logical request, including one waiting for a retry, stays
+out of every new batch and every new single-Service request until that
+request is answered or abandoned. Selecting it again would send a higher
+`consumer_seq`. A late retry of the older request would then get
+`stale-refresh`, which fences a permit that holds a newer valid grant.
 The caller forms a batch only when the earliest Service of a group is due.
 A group shares Network, session, applied snapshot, ceiling and stream
 attestation reference. Every other Service of the group whose own renewal
@@ -2203,7 +2234,8 @@ Kind 1 service floor values are in `crates/nsshared-control/src/account/families
 `nsshared_control::service`. That module also has the batched-acquire items:
 `LEASE_BATCH_CAPABILITY`, `MAX_LEASE_BATCH`, `LEASE_BATCH_WINDOW_MS`,
 `MessageBody::LeaseResults`, `classify_lease_batch_refusal`,
-`LeaseBatchRefusalAction` and `select_lease_batch` (`service/lease_batch.rs`,
+`LeaseBatchRefusalAction`, `LEASE_BATCH_REQUEST_CODES`,
+`is_lease_batch_request_code` and `select_lease_batch` (`service/lease_batch.rs`,
 tested by `service::lease_batch`).
 
 Vectors are produced independently by the Python producers in
