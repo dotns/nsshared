@@ -381,3 +381,104 @@ fn lease_requests_carry_the_reference_only_with_the_long_ceiling() {
         assert!(zero.encode().is_err(), "{kind}");
     }
 }
+
+#[test]
+fn re_attestation_is_bounded_to_once_per_request_per_stream() {
+    use StreamAttestationRefusal::{NotAttested, Stale};
+    use StreamRefusalResponse::{AttestAndRetry, PerOperation};
+
+    assert_eq!(
+        StreamAttestationRefusal::from_service_code(STREAM_NOT_ATTESTED),
+        Some(NotAttested)
+    );
+    assert_eq!(
+        StreamAttestationRefusal::from_service_code(STREAM_ATTESTATION_STALE),
+        Some(Stale)
+    );
+    for code in [
+        "stale-session",
+        "publisher-not-ready",
+        "attestation_required",
+        "",
+    ] {
+        assert_eq!(StreamAttestationRefusal::from_service_code(code), None);
+    }
+    assert_eq!(
+        StreamAttestationRefusal::from_liveness(
+            NodeLivenessRefusalCode::AttestationRequired,
+            NodeLivenessRefusalReason::StreamNotAttested
+        ),
+        Some(NotAttested)
+    );
+    assert_eq!(
+        StreamAttestationRefusal::from_liveness(
+            NodeLivenessRefusalCode::AttestationRequired,
+            NodeLivenessRefusalReason::AttestationStale
+        ),
+        Some(Stale)
+    );
+    assert_eq!(
+        StreamAttestationRefusal::from_liveness(
+            NodeLivenessRefusalCode::RuntimeRebindRequired,
+            NodeLivenessRefusalReason::LeaseElapsed
+        ),
+        None
+    );
+    for refusal in [NotAttested, Stale] {
+        assert_eq!(
+            StreamAttestationRefusal::from_service_code(refusal.service_code()),
+            Some(refusal)
+        );
+        assert_eq!(
+            StreamAttestationRefusal::from_liveness(
+                NodeLivenessRefusalCode::AttestationRequired,
+                refusal.liveness_reason()
+            ),
+            Some(refusal)
+        );
+    }
+
+    let context = |attested_unchanged, reattested_for_request| StreamRefusalContext {
+        attested_unchanged,
+        reattested_for_request,
+    };
+    // The full decision table.
+    for (refusal, attested_unchanged, reattested, expected) in [
+        (NotAttested, true, false, PerOperation),
+        (NotAttested, false, false, AttestAndRetry),
+        (NotAttested, true, true, PerOperation),
+        (NotAttested, false, true, PerOperation),
+        (Stale, true, false, AttestAndRetry),
+        (Stale, false, false, AttestAndRetry),
+        (Stale, true, true, PerOperation),
+        (Stale, false, true, PerOperation),
+    ] {
+        assert_eq!(
+            refusal.caller_response(context(attested_unchanged, reattested)),
+            expected,
+            "{refusal:?} {attested_unchanged} {reattested}"
+        );
+    }
+
+    // A pooled path that never keeps the attestation: the first refusal after
+    // a successful attestation already ends references on the stream, so it
+    // costs at most one extra request and no re-attestation.
+    assert_eq!(
+        NotAttested.caller_response(context(true, false)),
+        PerOperation
+    );
+    // A pinned stream whose bind or declaration changed at the authority
+    // attests again once. Whatever the retry returns, a second refusal for the
+    // same logical request ends references on that stream.
+    assert_eq!(Stale.caller_response(context(true, false)), AttestAndRetry);
+    for second in [NotAttested, Stale] {
+        assert_eq!(second.caller_response(context(true, true)), PerOperation);
+    }
+    // Every refusal keeps the permit to its original deadline.
+    for refusal in [NotAttested, Stale] {
+        assert_eq!(
+            classify_lease_refusal(refusal.service_code()),
+            LeaseRefusalAction::Retry
+        );
+    }
+}

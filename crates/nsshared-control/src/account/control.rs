@@ -80,6 +80,7 @@ pub use service_control::{
 pub use signed_request::{SignedAccountRequest, SignedUrlScope};
 pub use stream_attestation::{
     AttestedRuntime, CurrentBind, StreamAttestation, StreamAttestationRefusal,
+    StreamRefusalContext, StreamRefusalResponse,
 };
 
 pub use registration_receipt::{
