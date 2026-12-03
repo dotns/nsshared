@@ -17,8 +17,8 @@ pub use lease_batch::select_lease_batch;
 pub use message::*;
 pub use private_service_protocol::*;
 pub use refusal::{
-    LeaseBatchRefusalAction, LeaseRefusalAction, classify_lease_batch_refusal,
-    classify_lease_refusal,
+    LEASE_BATCH_REQUEST_CODES, LeaseBatchRefusalAction, LeaseRefusalAction,
+    classify_lease_batch_refusal, classify_lease_refusal, is_lease_batch_request_code,
 };
 pub use snapshot::*;
 

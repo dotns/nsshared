@@ -338,11 +338,16 @@ pub fn validate_unary_reply(
     }
     let refusal = match &reply.body {
         MessageBody::Error(code) => Some(match code.as_str() {
-            // A batch reports `publisher-not-ready` per Service, never for the request.
-            PUBLISHER_NOT_READY => {
-                matches!(&request.body, MessageBody::LeaseAcquire(_))
-                    && lease_batch(&request.body).is_none()
+            // A batch reports Service-specific codes, including
+            // `publisher-not-ready`, per item, never for the whole request.
+            _ if lease_batch(&request.body).is_some() => {
+                crate::service::is_lease_batch_request_code(code)
+                    && (!matches!(
+                        code.as_str(),
+                        STREAM_NOT_ATTESTED | STREAM_ATTESTATION_STALE
+                    ) || stream_attestation(&request.body).is_some())
             }
+            PUBLISHER_NOT_READY => matches!(&request.body, MessageBody::LeaseAcquire(_)),
             STREAM_NOT_ATTESTED | STREAM_ATTESTATION_STALE => {
                 stream_attestation(&request.body).is_some()
             }

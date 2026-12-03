@@ -203,6 +203,16 @@ def vectors():
               message('error', dict(code='publisher-not-ready'), network, None), False)
         reply('lease-batch-reply-error-stream-not-attested', attested,
               message('error', dict(code='stream-not-attested'), network, None))
+        # Shared facts may fail the whole batch; Service-specific codes only per item.
+        for code in ('stale-session', 'authority-unavailable', 'scope-mismatch', 'unauthorized'):
+            reply(f'lease-batch-reply-error-{code}', request,
+                  message('error', dict(code=code), network, None))
+        for code in ('stale-refresh', 'stale-proposal', 'digest-conflict', 'stale-snapshot',
+                     'lease-expired', 'state-inconsistent', 'port-unavailable'):
+            reply(f'lease-batch-reply-item-code-as-error-{code}', request,
+                  message('error', dict(code=code), network, None), False)
+        reply('lease-batch-reply-error-unsolicited-stream-not-attested', request,
+              message('error', dict(code='stream-not-attested'), network, None), False)
         snapshot = dict(schema=3, scope=[node, ident(3), ident(network)], snapshot_revision=2,
                         resources=[], routes=[], listeners=[], grants=[], withdrawals=[])
         content = cbor.encode_value(snapshot)
