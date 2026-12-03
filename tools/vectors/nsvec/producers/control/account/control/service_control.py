@@ -186,13 +186,54 @@ def vectors():
               results([item(two[0]), item(two[1], snapshot_revision=2)]), False)
         publisher_item = item(two[1], 'stale-refresh', consumer_seq=None, refresh_seq=1,
                               snapshot_revision=None, snapshot_digest=None)
-        reply('lease-batch-reply-publisher-item', request, results([item(two[0]), publisher_item]), False)
+        # A signed, correlated reply whose item does not decode is an Unbatch signal.
+        unbatch = dict(unbatch='yes')
+        reply('lease-batch-reply-publisher-item', request, results([item(two[0]), publisher_item]), False,
+              **unbatch)
         reply('lease-batch-reply-not-ready-with-grant', request,
-              results([item(two[0]), dict(item(two[1], 'publisher-not-ready'), grant_id=ident(13))]), False)
-        reply('lease-batch-reply-unknown-code', request,
-              results([item(two[0]), item(two[1], 'future-code')]), False)
+              results([item(two[0]), dict(item(two[1], 'publisher-not-ready'), grant_id=ident(13))]), False,
+              **unbatch)
+        unknown = results([item(two[0]), item(two[1], 'future-code')])
+        reply('lease-batch-reply-unknown-code', request, unknown, False, **unbatch)
+        reply('lease-batch-reply-unknown-code-first', request,
+              results([item(two[0], 'future-code'), item(two[1])]), False, **unbatch)
         reply('lease-batch-reply-session-error-code', request,
-              results([item(two[0]), item(two[1], 'authority-unavailable')]), False)
+              results([item(two[0]), item(two[1], 'authority-unavailable')]), False, **unbatch)
+        reply('lease-batch-reply-malformed-item', request,
+              results([item(two[0]), item(two[1], remaining_ms='20000')]), False, **unbatch)
+        reply('lease-batch-reply-item-missing-field', request,
+              results([item(two[0]), {k: v for k, v in item(two[1]).items() if k != 'grant_id'}]), False,
+              **unbatch)
+        reply('lease-batch-reply-item-unknown-field', request,
+              results([item(two[0]), item(two[1], future_field=1)]), False, **unbatch)
+        reply('lease-batch-reply-item-not-map', request, results([item(two[0]), 'ok']), False, **unbatch)
+        # Without a verified, correlated lease.results header there is no Unbatch.
+        raw_request = envelope(cbor.encode_value(request), False, nonce=60)
+
+        def tampered(raw):
+            return raw[:-1] + bytes([raw[-1] ^ 1])
+
+        emit('lease-batch-reply-unknown-code-unsigned', 'reply',
+             tampered(envelope(cbor.encode_value(unknown), nonce=60)), False,
+             request=raw_request, outcome='message', batch='yes')
+        emit('lease-batch-reply-garbage', 'reply', envelope(b'\xffgarbage', nonce=60), False,
+             request=raw_request, outcome='message', batch='yes')
+        pair('lease-batch-reply-unknown-code-other-signer', request, unknown, False,
+             fields=batch, request_nonce=60, signer=node)
+        pair('lease-batch-reply-unknown-code-other-nonce', request, unknown, False,
+             fields=batch, request_nonce=60, nonce=62)
+        for name, change in [('request-id', dict(request_id=ident(8))),
+                             ('network', dict(network_id=ident(5))),
+                             ('runtime', dict(runtime_id=ident(16))),
+                             ('epoch', dict(authority_epoch=3)),
+                             ('session', dict(session_seq=4))]:
+            reply(f'lease-batch-reply-unknown-code-other-{name}', request, dict(unknown, **change), False)
+        reply('lease-batch-reply-unknown-code-missing-item',
+              acquire(ordered([service(40), service(41), service(42)])), unknown, False)
+        reply('lease-batch-reply-unknown-code-extra-body-field', request,
+              message('lease.results', dict(unknown['body'], future_field=1)), False)
+        reply('lease-batch-reply-unknown-code-as-result', request,
+              message('lease.result', item(two[0], 'future-code')), False)
         reply('lease-batch-reply-one-result', request, results([item(two[0])]), False)
         reply('lease-batch-reply-single-result', request,
               message('lease.result', item(two[0])), False)
@@ -225,6 +266,8 @@ def vectors():
         pair('lease-single-reply-lease-results', single, results([item(two[0]), item(two[1])]), False,
              request_nonce=61)
         pair('lease-single-reply-not-ready-item', single, message('lease.result', item(two[0], 'publisher-not-ready')),
+             False, request_nonce=61)
+        pair('lease-single-reply-unknown-code-items', single, results([item(two[0]), item(two[1], 'future-code')]),
              False, request_nonce=61)
 
     lease_batch()

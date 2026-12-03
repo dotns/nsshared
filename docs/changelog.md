@@ -1,3 +1,22 @@
+## 2026-12-03 [fix]
+
+Treat a signed `lease.results` reply with an undecodable item as `Unbatch`.
+One item with an unknown code from a newer authority, or a malformed item,
+made the whole reply invalid; the caller formed the same batch again within
+the 30-second window and was refused again, so up to 16 Services stopped
+renewing and lapsed. `validate_unary_reply` now returns the new
+`ServiceControlError::LeaseBatchItem` when such a reply is authenticated and
+correlated with the pending batch: signer, recipient, outer nonce, request ID,
+runtime pair, epoch and session, with one results entry per Service.
+`ServiceControlError::lease_batch_action` maps it to
+`LeaseBatchRefusalAction::Unbatch`, so the caller sends each Service in its
+own request and every permit keeps its deadline. Every other refusal,
+including an unsigned or uncorrelated reply, gives `None` and keeps batch
+support. An authority must not send an item code or field outside the
+`service_lease_batch` version it advertised; a new one needs a capability
+version bump. The error enum is `#[non_exhaustive]`, so the change is
+additive.
+
 ## 2026-12-03 [feature]
 
 Define `service_lease_batch.v1` so a consumer renews or acquires the leases
