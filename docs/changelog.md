@@ -1,5 +1,35 @@
 ## 2026-12-03 [feature]
 
+Define `service_lease_batch.v1` so a consumer renews or acquires the leases
+of up to 16 Services (`MAX_LEASE_BATCH`) in one `lease.acquire`. The reply is
+the new `lease.results` (`MessageBody::LeaseResults`), with one consumer
+result per Service in request order. Each Service keeps its own grant,
+deadline and refusal, and per-Service codes are classified exactly as
+before. A request-level Error applies to every Service;
+`classify_lease_batch_refusal` turns `unsupported-field`,
+`unsupported-version` and `invalid-encoding` into `Unbatch`, so a caller
+falls back to single-Service requests during a rolling upgrade.
+
+- Each item replays under the batch's `consumer_seq`, request ID and digest.
+- `select_lease_batch` aligns renewals: a batch is sent when its earliest
+  Service is due and takes the Services due within 30 seconds, so no
+  renewal is late.
+- A Service with an unanswered logical request stays out of new requests.
+- A request-level Error for a batch must use one of
+  `LEASE_BATCH_REQUEST_CODES`. `validate_unary_reply` refuses any other code,
+  so a Service-specific refusal cannot fence a whole batch.
+- `Unbatch` follows only a signed decoder refusal or an unsigned HTTP 4xx.
+  Batches are re-enabled only after the endpoint, authority or epoch
+  changes.
+- Authorities opt in through `validate_unary_request_batch` and the
+  `PendingRequest` batch constructors. The existing entry points keep
+  refusing batches.
+- Single-Service requests and replies keep their exact bytes.
+- `LeaseRefresh` stays single-Service, and the renewal cadence is unchanged.
+- `MessageKind` and `MessageBody` gain variants within the unreleased 0.28.0.
+
+## 2026-12-03 [feature]
+
 Define `service_stream_attestation.v1` so a caller attests its committed
 runtime declaration once per bound stream. Long `LeaseAcquire`,
 `ListenerReady` and `LeaseRefresh` requests carry an optional signed

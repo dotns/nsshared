@@ -2,7 +2,8 @@
 
 use super::*;
 use crate::service::{
-    PUBLISHER_NOT_READY, PublisherIncarnation, STREAM_ATTESTATION_STALE, STREAM_NOT_ATTESTED,
+    MAX_LEASE_BATCH, PUBLISHER_NOT_READY, PublisherIncarnation, STREAM_ATTESTATION_STALE,
+    STREAM_NOT_ATTESTED,
 };
 
 type Fields<'a> = &'a [(String, Value)];
@@ -18,6 +19,7 @@ pub(super) fn validate(envelope: &Envelope) -> Result<(), ContractError> {
             | "lease.refresh"
             | "lease.acquire"
             | "lease.result"
+            | "lease.results"
             | "port.result"
             | "port.cancel"
             | "port.query"
@@ -204,68 +206,38 @@ pub(super) fn validate(envelope: &Envelope) -> Result<(), ContractError> {
             validate_service_set(field(fields, "services")?, envelope)?;
             fields
         }
-        "lease.result" => {
-            const FIELDS: [&str; 11] = [
-                "service_ref",
-                "listener_revision",
-                "intent_digest",
-                "grant_id",
-                "refresh_seq",
-                "consumer_seq",
-                "remaining_ms",
-                "result",
-                "snapshot_revision",
-                "snapshot_digest",
-                "publisher_incarnation",
-            ];
-            let Value::Map(fields) = &envelope.body else {
+        "lease.result" => lease_result(&envelope.body, envelope, false)?,
+        "lease.results" => {
+            let fields = exact_map(&envelope.body, &["results"])?;
+            let Value::Array(items) = field(fields, "results")? else {
                 return Err(ContractError::InvalidField);
             };
-            let result = text(field(fields, "result")?)?;
-            let consumer_success = result == "ok" && *field(fields, "consumer_seq")? != Value::Null;
-            let fields = exact_map(
-                &envelope.body,
-                if consumer_success {
-                    &FIELDS
-                } else {
-                    &FIELDS[..10]
-                },
-            )?;
-            if consumer_success {
-                PublisherIncarnation::from_value(field(fields, "publisher_incarnation")?)?;
-            }
-            service_ref(field(fields, "service_ref")?, envelope)?;
-            nonzero(field(fields, "listener_revision")?)?;
-            let _: Digest = fixed(field(fields, "intent_digest")?)?;
-            let grant: Option<Id> = optional_fixed(field(fields, "grant_id")?)?;
-            if grant == Some([0; 16]) {
+            if !(2..=MAX_LEASE_BATCH).contains(&items.len()) {
                 return Err(ContractError::InvalidField);
             }
-            let refresh = optional_uint(field(fields, "refresh_seq")?)?;
-            let consumer = optional_uint(field(fields, "consumer_seq")?)?;
-            if refresh.is_some() == consumer.is_some() || refresh == Some(0) || consumer == Some(0)
-            {
-                return Err(ContractError::InvalidField);
-            }
-            let remaining = unsigned(field(fields, "remaining_ms")?)?;
-            if remaining > LONG_MAX_LEASE_MS {
-                return Err(ContractError::InvalidField);
-            }
-            if result != "ok" && !ERROR_CODES.contains(&result) {
-                return Err(ContractError::UnsupportedField);
-            }
-            let snapshot_revision = optional_uint(field(fields, "snapshot_revision")?)?;
-            let snapshot: Option<Digest> = optional_fixed(field(fields, "snapshot_digest")?)?;
-            if consumer.is_some() != snapshot_revision.is_some()
-                || consumer.is_some() != snapshot.is_some()
-                || snapshot_revision == Some(0)
-            {
-                return Err(ContractError::InvalidField);
-            }
-            if (result == "ok" && (grant.is_none() || remaining == 0))
-                || (result != "ok" && (grant.is_some() || remaining != 0))
-            {
-                return Err(ContractError::InvalidField);
+            let mut previous: Option<(Vec<u8>, Vec<u8>)> = None;
+            for item in items {
+                let item_fields = lease_result(item, envelope, true)?;
+                let service = map(vec![
+                    ("service_ref", field(item_fields, "service_ref")?.clone()),
+                    (
+                        "listener_revision",
+                        field(item_fields, "listener_revision")?.clone(),
+                    ),
+                    (
+                        "intent_digest",
+                        field(item_fields, "intent_digest")?.clone(),
+                    ),
+                ]);
+                let reference = encode_canonical(field(item_fields, "service_ref")?)?;
+                let encoded = encode_canonical(&service)?;
+                // Request order: strictly ascending services with distinct Service references.
+                if previous.as_ref().is_some_and(|(earlier, earlier_ref)| {
+                    earlier >= &encoded || *earlier_ref == reference
+                }) {
+                    return Err(ContractError::InvalidField);
+                }
+                previous = Some((encoded, reference));
             }
             fields
         }
@@ -415,6 +387,83 @@ fn service_ref(value: &Value, envelope: &Envelope) -> Result<ServiceRef, Contrac
         return Err(ContractError::DigestConflict);
     }
     Ok(reference)
+}
+
+/// Checks one `lease.result` body. A batch item is a consumer result that may
+/// also carry the per-Service `publisher-not-ready` refusal.
+fn lease_result<'a>(
+    value: &'a Value,
+    envelope: &Envelope,
+    batch_item: bool,
+) -> Result<Fields<'a>, ContractError> {
+    const FIELDS: [&str; 11] = [
+        "service_ref",
+        "listener_revision",
+        "intent_digest",
+        "grant_id",
+        "refresh_seq",
+        "consumer_seq",
+        "remaining_ms",
+        "result",
+        "snapshot_revision",
+        "snapshot_digest",
+        "publisher_incarnation",
+    ];
+    let Value::Map(fields) = value else {
+        return Err(ContractError::InvalidField);
+    };
+    let result = text(field(fields, "result")?)?;
+    let consumer_success = result == "ok" && *field(fields, "consumer_seq")? != Value::Null;
+    let fields = exact_map(
+        value,
+        if consumer_success {
+            &FIELDS
+        } else {
+            &FIELDS[..10]
+        },
+    )?;
+    if consumer_success {
+        PublisherIncarnation::from_value(field(fields, "publisher_incarnation")?)?;
+    }
+    service_ref(field(fields, "service_ref")?, envelope)?;
+    nonzero(field(fields, "listener_revision")?)?;
+    let _: Digest = fixed(field(fields, "intent_digest")?)?;
+    let grant: Option<Id> = optional_fixed(field(fields, "grant_id")?)?;
+    if grant == Some([0; 16]) {
+        return Err(ContractError::InvalidField);
+    }
+    let refresh = optional_uint(field(fields, "refresh_seq")?)?;
+    let consumer = optional_uint(field(fields, "consumer_seq")?)?;
+    if refresh.is_some() == consumer.is_some() || refresh == Some(0) || consumer == Some(0) {
+        return Err(ContractError::InvalidField);
+    }
+    let remaining = unsigned(field(fields, "remaining_ms")?)?;
+    if remaining > LONG_MAX_LEASE_MS {
+        return Err(ContractError::InvalidField);
+    }
+    if result != "ok"
+        && !ERROR_CODES.contains(&result)
+        && !(batch_item && result == PUBLISHER_NOT_READY)
+    {
+        return Err(ContractError::UnsupportedField);
+    }
+    if batch_item && consumer.is_none() {
+        return Err(ContractError::InvalidField);
+    }
+    let snapshot_revision = optional_uint(field(fields, "snapshot_revision")?)?;
+    let snapshot: Option<Digest> = optional_fixed(field(fields, "snapshot_digest")?)?;
+    if consumer.is_some() != snapshot_revision.is_some()
+        || consumer.is_some() != snapshot.is_some()
+        || snapshot_revision == Some(0)
+    {
+        return Err(ContractError::InvalidField);
+    }
+    if (result == "ok" && (grant.is_none() || remaining == 0))
+        || (result != "ok" && (grant.is_some() || remaining != 0))
+    {
+        return Err(ContractError::InvalidField);
+    }
+    Ok(fields)
 }
 
 /// Checks the required names plus the optional long ceiling and stream attestation.
