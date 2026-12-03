@@ -7,10 +7,17 @@ runtime declaration once per bound stream. Long `LeaseAcquire`,
 carries it as an eighth item. NSD refuses a reference the stream cannot honor
 with `stream-not-attested` or `stream-attestation-stale`, or with the
 heartbeat-only `attestation_required` liveness refusal, all classified as
-`Retry`. Requests without a reference keep their bytes, and NSD keeps
-accepting the per-operation declaration pattern. `LeaseAcquire`, `ReadyProof`
-and `NodeHeartbeatRequest` gain a field, and the liveness refusal enums gain
-variants. Struct literals and exhaustive matches must be updated; this is
+`Retry`. A bound stream is a byte stream pinned 1:1 to one authority
+connection, such as a Noise session or a QUIC bidirectional stream. NSD
+advertises the capability only on listeners every caller byte stream reaches
+pinned, and callers send references only over such transports. Re-attestation
+is bounded to once per logical request per stream; after that, or after
+`stream-not-attested` on a stream attested with nothing changed since, the
+caller stops sending references on the stream and uses the per-operation
+pattern (`StreamAttestationRefusal::caller_response`). Requests without a
+reference keep their bytes, and NSD keeps accepting the per-operation
+declaration pattern. `LeaseAcquire`, `ReadyProof` and `NodeHeartbeatRequest`
+gain a field, and the liveness refusal enums gain variants. Struct literals and exhaustive matches must be updated; this is
 allowed because 0.28.0 follows 0.27.0 on a new 0.x line.
 
 ## 2026-12-03 [fix]

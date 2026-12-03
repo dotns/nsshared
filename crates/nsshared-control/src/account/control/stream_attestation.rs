@@ -63,7 +63,74 @@ pub enum StreamAttestationRefusal {
     Stale,
 }
 
+/// Caller state of the refusing stream, for [`StreamAttestationRefusal::caller_response`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct StreamRefusalContext {
+    /// The caller holds a validated receipt for a declaration it sent on this
+    /// stream, and since then has committed no new declaration, replaced no
+    /// bind and run no `machine.auth`.
+    pub attested_unchanged: bool,
+    /// The caller already attested this stream again for the refused logical request.
+    pub reattested_for_request: bool,
+}
+
+/// What the caller does on the refusing stream. The permit action stays
+/// [`crate::service::LeaseRefusalAction::Retry`] in both cases.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StreamRefusalResponse {
+    /// Attest this stream again, then retry the same logical request with its reference.
+    AttestAndRetry,
+    /// The stream does not keep the attestation. Stop sending references on
+    /// it for its lifetime, end the logical request with no lease effect and
+    /// continue with the per-operation pattern.
+    PerOperation,
+}
+
 impl StreamAttestationRefusal {
+    /// Parses a signed M6 Error code; other codes are not stream attestation refusals.
+    #[must_use]
+    pub fn from_service_code(code: &str) -> Option<Self> {
+        match code {
+            STREAM_NOT_ATTESTED => Some(Self::NotAttested),
+            STREAM_ATTESTATION_STALE => Some(Self::Stale),
+            _ => None,
+        }
+    }
+
+    /// Parses a decoded Node liveness refusal; other pairs are not stream attestation refusals.
+    #[must_use]
+    pub const fn from_liveness(
+        code: crate::account::control::NodeLivenessRefusalCode,
+        reason: crate::account::control::NodeLivenessRefusalReason,
+    ) -> Option<Self> {
+        use crate::account::control::{
+            NodeLivenessRefusalCode as Code, NodeLivenessRefusalReason as Reason,
+        };
+        match (code, reason) {
+            (Code::AttestationRequired, Reason::StreamNotAttested) => Some(Self::NotAttested),
+            (Code::AttestationRequired, Reason::AttestationStale) => Some(Self::Stale),
+            _ => None,
+        }
+    }
+
+    /// Bounds re-attestation to once per logical request per stream.
+    ///
+    /// `stream-not-attested` on a stream the caller attested with nothing
+    /// changed since shows that the stream does not reach one authority
+    /// connection, so attesting it again cannot help. A second stream
+    /// attestation refusal for a logical request after attesting again also
+    /// ends the use of references on that stream.
+    #[must_use]
+    pub const fn caller_response(self, context: StreamRefusalContext) -> StreamRefusalResponse {
+        if context.reattested_for_request
+            || (matches!(self, Self::NotAttested) && context.attested_unchanged)
+        {
+            StreamRefusalResponse::PerOperation
+        } else {
+            StreamRefusalResponse::AttestAndRetry
+        }
+    }
+
     /// The signed M6 Error code for a Service lease request.
     #[must_use]
     pub const fn service_code(self) -> &'static str {
