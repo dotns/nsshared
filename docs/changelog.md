@@ -13,6 +13,12 @@ and `NodeHeartbeatRequest` gain a field, and the liveness refusal enums gain
 variants. Struct literals and exhaustive matches must be updated; this is
 allowed because 0.28.0 follows 0.27.0 on a new 0.x line.
 
+## 2026-12-03 [fix]
+
+Correct the publication capture bound: one 20-second deadline covers the
+authority lease check, subscription registration, source renewal, session
+publication and baseline refresh, so registration counts toward it.
+
 ## 2026-12-03 [feature]
 
 Define the `service_replay_early_v1` subscription capability so Service replay
