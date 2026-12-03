@@ -60,25 +60,26 @@ impl Message {
 }
 
 /// A canonical `lease.results` message whose header and results array decode
-/// while at least one item does not.
+/// while [`Message::decode`] refuses its entries.
 #[derive(Debug)]
-pub(crate) struct UndecodableLeaseResults {
+pub(crate) struct RefusedLeaseResults {
     /// The decoded header. Its body is an empty `LeaseResults`.
     pub(crate) header: Message,
     /// Number of entries in the results array.
     pub(crate) items: usize,
-    /// Decoder error of the first item that does not decode.
-    pub(crate) error: ContractError,
+    /// Decoder error of the first item that does not decode, or `None` when
+    /// every item decodes on its own and the array as a whole is refused:
+    /// entries out of order, a repeated Service or a count out of bounds.
+    pub(crate) item_error: Option<ContractError>,
 }
 
 impl Message {
-    /// Finds the undecodable item of a `lease.results` message that
+    /// Reads the header and results array of a `lease.results` message that
     /// [`Self::decode`] refused.
     ///
     /// Returns `None` unless the bytes are canonical CBOR with a valid header
-    /// of kind `lease.results`, a body of exactly one `results` array, and at
-    /// least one array entry that fails the item checks on its own.
-    pub(crate) fn undecodable_lease_results(input: &[u8]) -> Option<UndecodableLeaseResults> {
+    /// of kind `lease.results` and a body of exactly one `results` array.
+    pub(crate) fn refused_lease_results(input: &[u8]) -> Option<RefusedLeaseResults> {
         let raw = RawEnvelope::decode_header(input).ok()?;
         if raw.kind != MessageKind::LeaseResults.as_str() {
             return None;
@@ -87,10 +88,10 @@ impl Message {
         let Value::Array(items) = field(fields, "results").ok()? else {
             return None;
         };
-        let error = items
+        let item_error = items
             .iter()
-            .find_map(|item| lease_results_item(item, &raw).err())?;
-        Some(UndecodableLeaseResults {
+            .find_map(|item| lease_results_item(item, &raw).err());
+        Some(RefusedLeaseResults {
             header: Self {
                 nsd_id: raw.nsd_id,
                 network_id: raw.network_id,
@@ -103,7 +104,7 @@ impl Message {
                 body: MessageBody::LeaseResults(Vec::new()),
             },
             items: items.len(),
-            error,
+            item_error,
         })
     }
 }

@@ -169,25 +169,36 @@ def vectors():
         reply('lease-batch-reply-max', acquire(full), results([item(svc) for svc in full]))
         reply('lease-batch-reply-long', attested,
               results([item(two[0], remaining=120000), item(two[1], remaining=90000)]))
-        reply('lease-batch-reply-above-ceiling', request,
-              results([item(two[0], remaining=30001), item(two[1])]), False, over_bound='yes')
+        # A signed, correlated reply with one entry per Service whose entries are
+        # wrong for the batch is an Unbatch signal, as for an undecodable item.
+        # unbatch_cause is the refusal it would otherwise get; no cause means an
+        # undecodable item.
+        unbatch = dict(unbatch='yes')
+        bound = dict(unbatch, unbatch_cause='bound')
+        context = dict(unbatch, unbatch_cause='context')
+        order = dict(unbatch, unbatch_cause='order')
+        above_ceiling = results([item(two[0], remaining=30001), item(two[1])])
+        reply('lease-batch-reply-above-ceiling', request, above_ceiling, False, over_bound='yes', **bound)
         reply('lease-batch-reply-missing-item', acquire(ordered([service(40), service(41), service(42)])),
               results([item(two[0]), item(two[1])]), False)
         reply('lease-batch-reply-extra-item', request,
               results([item(svc) for svc in ordered([service(40), service(41), service(42)])]), False)
-        reply('lease-batch-reply-swapped', request, results([item(two[1]), item(two[0])]), False)
+        swapped = results([item(two[1]), item(two[0])])
+        reply('lease-batch-reply-swapped', request, swapped, False, **order)
+        reply('lease-batch-reply-repeated', request, results([item(two[0]), item(two[0])]), False, **order)
         reply('lease-batch-reply-wrong-service', request,
-              results([item(two[0]), item(service(42))]), False)
+              results([item(two[0]), item(service(42))]), False, **context)
         reply('lease-batch-reply-wrong-revision', request,
-              results([item(two[0]), item(service(41, revision=2))]), False)
+              results([item(two[0]), item(service(41, revision=2))]), False, **context)
         reply('lease-batch-reply-wrong-consumer-seq', request,
-              results([item(two[0]), item(two[1], consumer_seq=8)]), False)
-        reply('lease-batch-reply-wrong-snapshot', request,
-              results([item(two[0]), item(two[1], snapshot_revision=2)]), False)
+              results([item(two[0]), item(two[1], consumer_seq=8)]), False, **context)
+        wrong_snapshot = results([item(two[0]), item(two[1], snapshot_revision=2)])
+        reply('lease-batch-reply-wrong-snapshot', request, wrong_snapshot, False, **context)
+        reply('lease-batch-reply-wrong-snapshot-digest', request,
+              results([item(two[0]), item(two[1], snapshot_digest=bytes([9])*32)]), False, **context)
         publisher_item = item(two[1], 'stale-refresh', consumer_seq=None, refresh_seq=1,
                               snapshot_revision=None, snapshot_digest=None)
         # A signed, correlated reply whose item does not decode is an Unbatch signal.
-        unbatch = dict(unbatch='yes')
         reply('lease-batch-reply-publisher-item', request, results([item(two[0]), publisher_item]), False,
               **unbatch)
         reply('lease-batch-reply-not-ready-with-grant', request,
@@ -222,12 +233,30 @@ def vectors():
              fields=batch, request_nonce=60, signer=node)
         pair('lease-batch-reply-unknown-code-other-nonce', request, unknown, False,
              fields=batch, request_nonce=60, nonce=62)
-        for name, change in [('request-id', dict(request_id=ident(8))),
-                             ('network', dict(network_id=ident(5))),
-                             ('runtime', dict(runtime_id=ident(16))),
-                             ('epoch', dict(authority_epoch=3)),
-                             ('session', dict(session_seq=4))]:
-            reply(f'lease-batch-reply-unknown-code-other-{name}', request, dict(unknown, **change), False)
+        header_changes = [('request-id', dict(request_id=ident(8))),
+                          ('nsd', dict(nsd_id=ident(5))),
+                          ('network', dict(network_id=ident(5))),
+                          ('subject', dict(subject_identity=authority)),
+                          ('runtime-generation', dict(runtime_generation=2)),
+                          ('runtime', dict(runtime_id=ident(16))),
+                          ('epoch', dict(authority_epoch=3)),
+                          ('session', dict(session_seq=4))]
+        for prefix, base in [('unknown-code', unknown), ('above-ceiling', above_ceiling),
+                             ('wrong-snapshot', wrong_snapshot), ('swapped', swapped)]:
+            for name, change in header_changes:
+                reply(f'lease-batch-reply-{prefix}-other-{name}', request, dict(base, **change), False)
+        for prefix, base in [('above-ceiling', above_ceiling), ('swapped', swapped)]:
+            pair(f'lease-batch-reply-{prefix}-other-signer', request, base, False,
+                 fields=batch, request_nonce=60, signer=node)
+            pair(f'lease-batch-reply-{prefix}-other-nonce', request, base, False,
+                 fields=batch, request_nonce=60, nonce=62)
+            emit(f'lease-batch-reply-{prefix}-unsigned', 'reply',
+                 tampered(envelope(cbor.encode_value(base), nonce=60)), False,
+                 request=raw_request, outcome='message', batch='yes')
+        reply('lease-batch-reply-above-ceiling-extra-body-field', request,
+              message('lease.results', dict(above_ceiling['body'], future_field=1)), False)
+        reply('lease-batch-reply-above-ceiling-as-result', request,
+              message('lease.result', item(two[0], remaining=30001)), False)
         reply('lease-batch-reply-unknown-code-missing-item',
               acquire(ordered([service(40), service(41), service(42)])), unknown, False)
         reply('lease-batch-reply-unknown-code-extra-body-field', request,
