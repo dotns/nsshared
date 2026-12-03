@@ -22,6 +22,10 @@ use thiserror::Error;
 
 /// Subscription capability opting into `config-snapshot-refresh.v1` events.
 pub const SNAPSHOT_REFRESH_CAPABILITY: &str = "snapshot_refresh_v1";
+/// Producer declaration, carried in the signed `info.get` capability list, that
+/// a refresh follows every committed change a `config.snapshot` poll would
+/// return for a `SNAPSHOT_REFRESH_CAPABILITY` subscription.
+pub const SNAPSHOT_REFRESH_ON_CHANGE_CAPABILITY: &str = "snapshot_refresh_on_change_v1";
 /// Inclusive canonical refresh payload ceiling, excluding the signed carrier.
 pub const MAX_SNAPSHOT_REFRESH_BYTES: usize = 512;
 /// Inclusive ceiling of one event's Base64 data, the encoded signed carrier.
