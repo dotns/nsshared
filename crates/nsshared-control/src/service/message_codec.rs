@@ -1,9 +1,10 @@
 //! Conversion between typed message bodies and their exact CBOR maps.
 
 use super::contract::{
-    ContractError, Envelope as RawEnvelope, LEASE_BOUND_FIELD, MAX_LEASE_MS, bytes, exact_map,
-    field, fixed, lease_request_bound, map, option_bytes, option_text, option_uint, optional_fixed,
-    optional_text, optional_uint, port, text, unsigned,
+    ContractError, Envelope as RawEnvelope, LEASE_BOUND_FIELD, MAX_LEASE_MS,
+    STREAM_ATTESTATION_FIELD, StreamAttestationRef, bytes, exact_map, field, fixed,
+    lease_request_attestation, lease_request_bound, map, option_bytes, option_text, option_uint,
+    optional_fixed, optional_text, optional_uint, port, text, unsigned,
 };
 use super::message::{
     LeaseAcquire, LeaseResult, Message, MessageBody, MessageKind, PUBLISHER_NOT_READY, PortResult,
@@ -102,7 +103,7 @@ impl MessageBody {
                 ("dns_applied", Value::Bool(body.dns_applied)),
                 ("error", option_text(&body.error)),
             ]),
-            Self::ListenerReady(body) | Self::LeaseRefresh(body) => ready_value(body),
+            Self::ListenerReady(body) | Self::LeaseRefresh(body) => ready_value(body)?,
             Self::LeaseAcquire(body) => lease_request_value(
                 vec![
                     ("consumer_seq".into(), Value::UInt(body.consumer_seq)),
@@ -117,7 +118,8 @@ impl MessageBody {
                     ),
                 ],
                 body.max_lease_ms,
-            ),
+                body.stream_attestation,
+            )?,
             Self::LeaseResult(body) => lease_result_value(body),
             Self::PortResult(body) | Self::PortQueryResult(body) => {
                 let mut fields = fields(proposal_value(&body.proposal));
@@ -207,6 +209,7 @@ impl MessageBody {
                         .map(service_from_value)
                         .collect::<Result<_, _>>()?,
                     max_lease_ms: lease_request_bound(fields)?,
+                    stream_attestation: lease_request_attestation(fields)?,
                 })
             }
             MessageKind::LeaseResult => Self::LeaseResult(lease_result_from_value(fields)?),
@@ -345,7 +348,7 @@ fn report_accepted(fields: &[(String, Value)]) -> Result<ReportAccepted, Contrac
     })
 }
 
-fn ready_value(body: &ReadyProof) -> Value {
+fn ready_value(body: &ReadyProof) -> Result<Value, ContractError> {
     let mut fields = fields(proposal_value(&body.proposal));
     fields.push(("refresh_seq".into(), Value::UInt(body.refresh_seq)));
     fields.push((
@@ -357,14 +360,21 @@ fn ready_value(body: &ReadyProof) -> Value {
         "enforcement_policy_digest".into(),
         bytes(body.enforcement_policy_digest),
     ));
-    lease_request_value(fields, body.max_lease_ms)
+    lease_request_value(fields, body.max_lease_ms, body.stream_attestation)
 }
 
-fn lease_request_value(mut fields: Vec<(String, Value)>, bound: u64) -> Value {
+fn lease_request_value(
+    mut fields: Vec<(String, Value)>,
+    bound: u64,
+    attestation: Option<StreamAttestationRef>,
+) -> Result<Value, ContractError> {
     if bound != MAX_LEASE_MS {
         fields.push((LEASE_BOUND_FIELD.into(), Value::UInt(bound)));
     }
-    Value::Map(fields)
+    if let Some(attestation) = attestation {
+        fields.push((STREAM_ATTESTATION_FIELD.into(), attestation.value()?));
+    }
+    Ok(Value::Map(fields))
 }
 
 fn ready_from_value(value: &Value) -> Result<ReadyProof, ContractError> {
@@ -382,6 +392,7 @@ fn ready_from_value(value: &Value) -> Result<ReadyProof, ContractError> {
                         | "snapshot_digest"
                         | "enforcement_policy_digest"
                         | LEASE_BOUND_FIELD
+                        | STREAM_ATTESTATION_FIELD
                 )
             })
             .cloned()
@@ -394,6 +405,7 @@ fn ready_from_value(value: &Value) -> Result<ReadyProof, ContractError> {
         snapshot_digest: fixed(field(fields, "snapshot_digest")?)?,
         enforcement_policy_digest: fixed(field(fields, "enforcement_policy_digest")?)?,
         max_lease_ms: lease_request_bound(fields)?,
+        stream_attestation: lease_request_attestation(fields)?,
     })
 }
 

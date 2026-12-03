@@ -8,6 +8,7 @@ use nsshared_codec::cbor::value::{Value, ValueError, decode_canonical, encode_ca
 mod body;
 
 pub(super) const LEASE_BOUND_FIELD: &str = "max_lease_ms";
+pub(super) const STREAM_ATTESTATION_FIELD: &str = "stream_attestation";
 
 /// Capability exchanged before M6 messages.
 pub const CAPABILITY: &str = "service_control.v1";
@@ -813,6 +814,69 @@ pub(crate) fn field<'a>(
     map.iter()
         .find_map(|(key, value)| (key == name).then_some(value))
         .ok_or(ContractError::InvalidField)
+}
+/// Reference to the runtime declaration attested on the bound stream carrying a request.
+///
+/// The wire value is exactly `[bind_id, declaration_seq]`. It names the
+/// current v2 bind evidence and the committed `node.runtime.declare.v2`
+/// sequence that the caller attested on the same stream. The reference grants
+/// nothing: the authority compares it with that stream's attestation and with
+/// the current bind and committed declaration before issuing a long result.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct StreamAttestationRef {
+    /// Nonzero `bind_id` from the current signed v2 bind success.
+    pub bind_id: Id,
+    /// Positive sequence of the committed v2 declaration attested on the stream.
+    pub declaration_seq: u64,
+}
+
+impl StreamAttestationRef {
+    /// Returns the canonical wire value.
+    ///
+    /// # Errors
+    /// Returns [`ContractError::InvalidField`] for a zero bind ID or sequence.
+    pub fn value(self) -> Result<Value, ContractError> {
+        self.validate()?;
+        Ok(Value::Array(vec![
+            bytes(self.bind_id),
+            Value::UInt(self.declaration_seq),
+        ]))
+    }
+
+    /// Reads an exact two-item reference.
+    ///
+    /// # Errors
+    /// Returns [`ContractError::InvalidField`] on the wrong shape, length or a zero value.
+    pub fn from_value(value: &Value) -> Result<Self, ContractError> {
+        let Value::Array(parts) = value else {
+            return Err(ContractError::InvalidField);
+        };
+        let [bind_id, declaration_seq] = parts.as_slice() else {
+            return Err(ContractError::InvalidField);
+        };
+        let reference = Self {
+            bind_id: fixed(bind_id)?,
+            declaration_seq: unsigned(declaration_seq)?,
+        };
+        reference.validate()?;
+        Ok(reference)
+    }
+
+    fn validate(self) -> Result<(), ContractError> {
+        if self.bind_id == [0; 16] || self.declaration_seq == 0 {
+            return Err(ContractError::InvalidField);
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn lease_request_attestation(
+    fields: &[(String, Value)],
+) -> Result<Option<StreamAttestationRef>, ContractError> {
+    field(fields, STREAM_ATTESTATION_FIELD)
+        .ok()
+        .map(StreamAttestationRef::from_value)
+        .transpose()
 }
 pub(super) fn lease_request_bound(fields: &[(String, Value)]) -> Result<u64, ContractError> {
     match field(fields, LEASE_BOUND_FIELD).ok() {

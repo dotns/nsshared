@@ -14,6 +14,7 @@ pub(in crate::account) mod route_command;
 pub(in crate::account) mod runtime_declaration;
 pub(in crate::account) mod service_control;
 pub(in crate::account) mod signed_request;
+pub(in crate::account) mod stream_attestation;
 
 pub use bootstrap::{
     BootstrapDiscovery, BootstrapEndpoint, BootstrapError, ConfidentialCarrier, ControlBoundary,
@@ -77,6 +78,9 @@ pub use service_control::{
     validate_unary_request,
 };
 pub use signed_request::{SignedAccountRequest, SignedUrlScope};
+pub use stream_attestation::{
+    AttestedRuntime, CurrentBind, StreamAttestation, StreamAttestationRefusal,
+};
 
 pub use registration_receipt::{
     AuthenticatedRegistrationReceipt, RegistrationReceiptAcceptance, RegistrationReceiptAccount,

@@ -38,6 +38,8 @@ fn classifies_every_m6_refusal() {
         ("authority-unavailable", Retry),
         ("scope-mismatch", Fence),
         ("publisher-not-ready", Fence),
+        ("stream-not-attested", Retry),
+        ("stream-attestation-stale", Retry),
     ];
     for (code, action) in cases {
         assert_eq!(classify_lease_refusal(code), action, "{code}");
@@ -46,13 +48,16 @@ fn classifies_every_m6_refusal() {
 
 #[test]
 fn classifies_every_node_liveness_refusal_code() {
-    use LeaseRefusalAction::{Fence, RebindThenRenew};
-    use NodeLivenessRefusalCode::{AuthorityRevoked, RuntimeConflict, RuntimeRebindRequired};
+    use LeaseRefusalAction::{Fence, RebindThenRenew, Retry};
+    use NodeLivenessRefusalCode::{
+        AttestationRequired, AuthorityRevoked, RuntimeConflict, RuntimeRebindRequired,
+    };
 
     for (code, action) in [
         (RuntimeRebindRequired, RebindThenRenew),
         (RuntimeConflict, Fence),
         (AuthorityRevoked, Fence),
+        (AttestationRequired, Retry),
     ] {
         assert_eq!(classify_lease_refusal(code.as_str()), action, "{code:?}");
     }
@@ -67,6 +72,9 @@ fn fences_unknown_codes_without_normalizing_them() {
         "stale-epoch ",
         "lease_elapsed",
         "authority_epoch_changed",
+        "stream_not_attested",
+        "attestation_stale",
+        "stream_attestation_required",
     ] {
         assert_eq!(
             classify_lease_refusal(code),

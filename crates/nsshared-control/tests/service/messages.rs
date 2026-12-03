@@ -184,6 +184,7 @@ fn cases() -> Vec<MessageBody> {
     };
     let ready = ReadyProof {
         max_lease_ms: MAX_LEASE_MS,
+        stream_attestation: None,
         proposal: proposal.clone(),
         refresh_seq: 1,
         snapshot_revision: 1,
@@ -244,6 +245,7 @@ fn cases() -> Vec<MessageBody> {
         MessageBody::LeaseRefresh(ready),
         MessageBody::LeaseAcquire(LeaseAcquire {
             max_lease_ms: MAX_LEASE_MS,
+            stream_attestation: None,
             consumer_seq: 1,
             snapshot_revision: 1,
             snapshot_digest: [10; 32],
@@ -439,6 +441,7 @@ fn missing_fields_zero_counters_and_cross_scope_are_rejected() {
     }
     let mut ready = message(MessageBody::ListenerReady(ReadyProof {
         max_lease_ms: MAX_LEASE_MS,
+        stream_attestation: None,
         proposal: proposal(),
         refresh_seq: 0,
         snapshot_revision: 1,
@@ -1039,6 +1042,7 @@ fn consumer_success_wire_requires_a_bound_nonzero_publisher_incarnation() {
     let mut value = decode_canonical(
         &message(MessageBody::LeaseAcquire(LeaseAcquire {
             max_lease_ms: MAX_LEASE_MS,
+            stream_attestation: None,
             consumer_seq: 1,
             snapshot_revision: 1,
             snapshot_digest: [10; 32],

@@ -1,12 +1,24 @@
 //! Pure M6 carrier correlation; durable ownership and effects remain external.
 
 use crate::{
-    account::AccountError, account::control::BootstrapEnvelope, account::control::BootstrapError,
-    account::control::EnvelopeDirection, account::control::EnvelopeExpectation,
-    account::control::MAX_CONTROL_BODY, account::control::SERVICE_CONTROL,
-    account::control::VerifiedEnvelope, service::ContractError, service::Id, service::LeaseAcquire,
-    service::Message, service::MessageBody, service::PUBLISHER_NOT_READY, service::PublisherState,
-    service::Snapshot, service::SnapshotPush,
+    account::AccountError,
+    account::control::BootstrapEnvelope,
+    account::control::BootstrapError,
+    account::control::EnvelopeDirection,
+    account::control::EnvelopeExpectation,
+    account::control::MAX_CONTROL_BODY,
+    account::control::SERVICE_CONTROL,
+    account::control::VerifiedEnvelope,
+    service::ContractError,
+    service::Id,
+    service::LeaseAcquire,
+    service::Message,
+    service::MessageBody,
+    service::PUBLISHER_NOT_READY,
+    service::PublisherState,
+    service::Snapshot,
+    service::SnapshotPush,
+    service::{STREAM_ATTESTATION_STALE, STREAM_NOT_ATTESTED, StreamAttestationRef},
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use nsshared_codec::{cbor::CborReader, cbor::CborWriter};
@@ -266,9 +278,13 @@ pub fn validate_unary_reply(
         require(request.authority_epoch == reply.authority_epoch)?;
     }
     let refusal = match &reply.body {
-        MessageBody::Error(code) => Some(
-            code != PUBLISHER_NOT_READY || matches!(&request.body, MessageBody::LeaseAcquire(_)),
-        ),
+        MessageBody::Error(code) => Some(match code.as_str() {
+            PUBLISHER_NOT_READY => matches!(&request.body, MessageBody::LeaseAcquire(_)),
+            STREAM_NOT_ATTESTED | STREAM_ATTESTATION_STALE => {
+                stream_attestation(&request.body).is_some()
+            }
+            _ => true,
+        }),
         MessageBody::PublisherNotReady(body) => Some(matches!(
             &request.body,
             MessageBody::LeaseAcquire(acquire) if continues(acquire, &body.successor.snapshot)
@@ -293,6 +309,17 @@ pub fn validate_unary_reply(
     }
     Ok(UnaryReply::Message(reply))
 }
+/// The stream attestation reference carried by a lease request, if any.
+fn stream_attestation(body: &MessageBody) -> Option<StreamAttestationRef> {
+    match body {
+        MessageBody::LeaseAcquire(body) => body.stream_attestation,
+        MessageBody::ListenerReady(body) | MessageBody::LeaseRefresh(body) => {
+            body.stream_attestation
+        }
+        _ => None,
+    }
+}
+
 /// A carried head names a waiting successor for the refused Service at a
 /// revision strictly newer than the acquire's applied snapshot proof.
 fn continues(acquire: &LeaseAcquire, successor: &Snapshot) -> bool {
