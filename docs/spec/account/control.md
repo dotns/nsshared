@@ -1338,7 +1338,8 @@ the inner MessageBody kind are distinct.
 | ReportHead | ReportHeadResult |
 | ReportReplace | ReportAccepted |
 | ListenerReady, LeaseRefresh | LeaseResult |
-| LeaseAcquire | LeaseResult for its sole service |
+| LeaseAcquire of one Service | LeaseResult for its sole service |
+| LeaseAcquire of 2 to 16 Services ([batched](#batched-consumer-acquires)) | LeaseResults, one consumer result per Service in request order |
 | SnapshotAck, PortResult, PortQueryResult, ServiceRetryPort | Empty carrier receipt |
 
 No other body is a Node unary request (`validate_unary_request`). Every response
@@ -1369,10 +1370,13 @@ session.
   snapshot revision/digest. A successful consumer result must name the exact
   publisher incarnation of the retained ready route. The caller verifies that
   tuple against the current applied snapshot before activating the lease.
-- On this carrier LeaseAcquire must contain exactly one service. Empty and batched
-  requests are refused without changing the underlying M6 list type; use separate
-  logical requests with distinct `request_id` and scope/runtime `consumer_seq`
-  values.
+- On this carrier a LeaseAcquire contains exactly one Service unless the
+  authority has advertised [batched consumer acquires](#batched-consumer-acquires)
+  and decodes them with the batch entry points. Empty requests, and batches sent
+  to `validate_unary_request` or `PendingRequest::from_verified_envelope`, are
+  refused without changing the underlying M6 list type. Without batches, use
+  separate logical requests with distinct `request_id` and scope/runtime
+  `consumer_seq` values.
 
 Error is a separately returned failure, never success. It matches NSD/Network,
 subject and `request_id`, echoes the supplied runtime pair, and has no session.
@@ -1384,7 +1388,8 @@ failures without correlation facts are carrier failures; no runtime or epoch is
 fabricated. When the authenticated carrier and retained request establish a
 correlated M6 lease operation refusal, a payload decode failure follows the
 [lease refusal actions](#lease-refusal-actions). `publisher-not-ready` is a
-signed failure for LeaseAcquire only.
+signed failure for a single-Service LeaseAcquire only; a batch reports it per
+Service.
 It is bound to the pending proof by the request ID and outer nonce. A typed
 negative lease result carries no publisher incarnation.
 
@@ -1402,6 +1407,9 @@ the bare `publisher-not-ready` refusal.
 
 For a decoded, authenticated and correlated M6 lease operation refusal,
 pass the exact code to `nsshared_control::service::classify_lease_refusal`.
+For a [batched acquire](#batched-consumer-acquires), classify each item's code
+this way for its Service alone, and classify a request-level Error with
+`classify_lease_batch_refusal`.
 This includes a decoded Error or negative lease result where defined. For
 either form of `publisher-not-ready`, pass `PUBLISHER_NOT_READY`.
 
@@ -1877,6 +1885,162 @@ step from two facts (`StreamRefusalContext`):
 On a path that does not keep the attestation, these rules cost at most one
 refused request per stream and no repeated attestation.
 
+### Batched consumer acquires
+
+`service_lease_batch.v1` (`LEASE_BATCH_CAPABILITY`) lets a consumer renew or
+acquire the leases of several Services in one `LeaseAcquire`. Leases stay
+per Service: each Service keeps its own grant, deadline, refusal and renewal
+rule. Only the number of requests changes. The renewal schedule in
+[Long Service leases](#long-service-leases) is unchanged. Every Service is
+renewed at or before its own renewal time, idle Services keep being renewed,
+and no rule depends on the consumer's own lifetime cap.
+
+**Negotiation.** The authority advertises the capability in its signed
+`info.get` capability list only while it decodes and answers batches.
+
+- An authority that implements batches decodes requests with
+  `PendingRequest::from_verified_envelope_batch` or
+  `validate_unary_request_batch`. `PendingRequest::from_verified_envelope`
+  and `validate_unary_request` keep refusing batches, so an authority that
+  only updates its library does not accept them by accident.
+- A routed endpoint advertises the capability only while every authority
+  process that can receive the caller's requests implements batches. During a
+  rolling upgrade it withholds it until the last one does.
+- The caller sends a batch only after authenticating that support for the
+  current endpoint, authority and epoch. It re-establishes support after any
+  of them changes. Without verified support it sends exactly one Service per
+  `LeaseAcquire`.
+
+**Request.** A batch is a `LeaseAcquire` with 2 to 16 Services
+(`MAX_LEASE_BATCH`), each with a distinct `ServiceRef`. It keeps the existing
+M6 list form, strictly ordered by canonical bytes. All Services share the
+request's Network, Service session, applied snapshot proof
+(`snapshot_revision` and `snapshot_digest`), `consumer_seq`, optional
+`max_lease_ms` and optional `stream_attestation`. A Node therefore sends one
+batch per Network and session. A single-Service `LeaseAcquire` keeps its
+exact bytes and meaning, and is answered with `LeaseResult` as before.
+
+The bound of 16 covers the observed 10 consumed Services of a Node in one
+request with room to spare. It keeps a batch inside one short authority
+transaction, so a 2-vCPU authority does not hold its writer for an unbounded
+list. It keeps a full reply to about 6 KiB. A consumer with more Services
+sends `ceil(N / 16)` batches; a larger bound would save little beyond that.
+
+**Reply.** A successful batch reply is `lease.results` (`MessageBody::LeaseResults`):
+`{results: [lease_result, ...]}`.
+
+- There is exactly one item per requested Service, in request order.
+- Each item is the exact consumer `lease.result` body: Service, listener
+  revision and digest, `grant_id`, `consumer_seq`, `remaining_ms`, `result`,
+  snapshot revision and digest, and, on success, the publisher incarnation.
+- A successful item carries its own grant and `remaining_ms`, so each Service
+  gets its own deadline.
+- A refused item has `result` set to its code, no grant, `remaining_ms` 0
+  and no incarnation. An item may also carry `publisher-not-ready`, which a
+  single-Service `lease.result` cannot.
+- The reply has the normal correlation (request ID, outer nonce, NSD/Network,
+  subject, runtime pair, epoch and session).
+
+`validate_unary_reply` refuses the whole reply if any of these holds:
+
+- it has the wrong count or order of items;
+- an item names a different Service, listener, `consumer_seq` or snapshot;
+- an item has a publisher form;
+- an item uses a code that is not allowed;
+- an item exceeds the request's ceiling (`ServiceControlError::LeaseBound`).
+
+A batch never receives a single `LeaseResult`, and a single-Service request
+never receives `lease.results`.
+
+**Refusals.** One Service's refusal never fails the others.
+
+- **Per Service.** The authority decides each Service separately and reports
+  every Service-specific refusal as that item's result. The caller classifies
+  each item's code with `classify_lease_refusal`, exactly as the same code in
+  a single-Service reply, and applies the action to that Service only.
+  `publisher-not-ready` in an item is the bare refusal: a batch never carries
+  a successor head. A consumer that needs the carried head for a Service
+  sends that Service in a single-Service request.
+- **Request level.** A failure of the request's shared facts is one signed
+  M6 Error for the whole batch. These include the encoding, the signer, the
+  runtime, epoch or session, the stream attestation, and authority or storage
+  availability. `publisher-not-ready` is never a request-level Error for a
+  batch, and `PublisherNotReady` never answers a batch. The caller classifies
+  the code with `classify_lease_batch_refusal`:
+  - `unsupported-field`, `unsupported-version` and `invalid-encoding` give
+    `Unbatch`. The authority did not accept the batch form. The caller
+    withdraws its verified batch support for the endpoint, keeps every permit
+    to its original deadline, and sends each Service in its own
+    single-Service request. If a single-Service request is refused with one
+    of these codes, the normal `Fence` applies.
+  - Every other code gives `Each(action)`, the action `classify_lease_refusal`
+    gives for that code, applied to every Service of the batch.
+  - An unsigned carrier failure, such as HTTP 400 from an authority without
+    batch support, has no lease effect, as before. The caller also handles it
+    as `Unbatch`.
+
+**Idempotency and retries.** A batch is one logical request. It has one
+`request_id` and one fresh, persisted `consumer_seq` from the scope/runtime
+counter. A logical retry keeps the exact signed body, `request_id` and
+original timing anchor, and uses a fresh outer nonce.
+
+The authority keeps the existing per-Service replay record, the
+(Service, consumer runtime, epoch) high-water `consumer_seq` with its request
+ID and request digest. For a batch it computes the digest over the whole
+canonical request and records it for every granted item. For each Service:
+
+- A `consumer_seq` below that Service's high-water mark gives the item
+  `stale-refresh`.
+- An equal `consumer_seq` with a different request ID or digest gives the item
+  `digest-conflict`.
+- An equal `consumer_seq` with the same request ID and digest replays that
+  Service's committed grant. The replay still runs the current checks, as for
+  a single-Service replay.
+- An item that was refused is not recorded, so a retry decides it afresh.
+
+A retry therefore returns a complete `lease.results` reply. It contains the
+replayed grants of the items committed earlier and fresh decisions for the
+others. A request-level Error can follow committed items, for example a
+storage failure after some items committed. The caller applies only the
+classified action, and its logical retry replays those items.
+
+**Applying results.** For each item the caller applies the rules of a
+single-Service result for that Service:
+
+- verify the publisher incarnation against the current applied snapshot;
+- compute the deadline from the batch's original request anchor and the
+  item's own `remaining_ms`;
+- check custody and session.
+
+**Aligning renewals.** Each Service keeps its own renewal time under the
+existing schedule. A Service that needs its first lease is due immediately.
+The caller forms a batch only when the earliest Service of a group is due.
+A group shares Network, session, applied snapshot, ceiling and stream
+attestation reference. Every other Service of the group whose own renewal
+time is within `LEASE_BATCH_WINDOW_MS` (30 seconds) of that moment joins the
+batch early, earliest first, up to the bound (`select_lease_batch`).
+
+- A Service is never held back past its own renewal time to wait for others.
+- Joining early renews a Service before its time and never shortens a lease:
+  each item's deadline follows from the batch's own anchor.
+- The window equals the largest renewal delay. After one batch, every Service
+  of the group therefore shares one renewal time, and later cycles need one
+  request per group. A Service granted shortly before is renewed early once.
+- A Service whose lease allows a shorter delay pulls the group's renewal
+  forward. This is one request per its cycle instead of extra requests.
+- The caller draws one jitter fraction per batch and applies it to each
+  member's own `base_delay`, so members with equal delays stay aligned.
+
+**Stream attestation and ceiling.** A batch carries at most one
+`stream_attestation` reference and one `max_lease_ms`, which apply to every
+Service. A stream attestation refusal is request-level and follows
+[Once-per-stream runtime attestation](#once-per-stream-runtime-attestation)
+for the whole logical request.
+
+**Publisher refresh.** `ListenerReady` and `LeaseRefresh` stay single-Service.
+Each carries a full per-listener proof, and a Node publishes far fewer
+Services than it consumes. The measured load comes from consumer acquires.
+
 ### Carried successor head
 
 A `publisher-not-ready` reply to LeaseAcquire may carry the consumer's
@@ -2030,13 +2194,17 @@ Code, in `crates/nsshared-control/src/account/control/` with public items at
 | `signed_request.rs` | `SignedAccountRequest`, `SignedUrlScope` |
 | `route_command.rs` | `RouteCommand`, `RouteAction`, `RouteReceipt`, `RouteOutcome`, `RouteResponse`, `CommittedSelection`, `RouteDecision`, `decide_route_command`, `RouteError` |
 | `node_l3_status.rs` | `NodeL3StatusRequest`, `NodeL3StatusKey`, `NodeL3Status`, `NodeL3StatusContext`, `NodeL3StatusResponse`, `node_l3_event_digest` |
-| `service_control.rs` | `ServiceControlBinding`, `PendingRequest`, `UnaryReply`, `StreamExpectation`, `validate_unary_request`, `validate_unary_reply`, `carried_successor`, `validate_stream_event`, `validate_reverse_result`, `ServiceControlError` |
+| `service_control.rs` | `ServiceControlBinding`, `PendingRequest`, `UnaryReply`, `StreamExpectation`, `validate_unary_request`, `validate_unary_request_batch`, `validate_unary_reply`, `carried_successor`, `validate_stream_event`, `validate_reverse_result`, `ServiceControlError` |
 
 Signature domains are at `nsshared_control::account::domains`
 (`ACCOUNT_REQUEST_DOMAIN`, `ACCOUNT_RESPONSE_DOMAIN`, `SOURCE_BINDING_DOMAIN`).
 Kind 1 service floor values are in `crates/nsshared-control/src/account/families/edge/declaration.rs`
 (`nsshared_control::account::edge`); M6 messages and `domain_digest` are at
-`nsshared_control::service`.
+`nsshared_control::service`. That module also has the batched-acquire items:
+`LEASE_BATCH_CAPABILITY`, `MAX_LEASE_BATCH`, `LEASE_BATCH_WINDOW_MS`,
+`MessageBody::LeaseResults`, `classify_lease_batch_refusal`,
+`LeaseBatchRefusalAction` and `select_lease_batch` (`service/lease_batch.rs`,
+tested by `service::lease_batch`).
 
 Vectors are produced independently by the Python producers in
 `tools/vectors/nsvec/producers/control/account/` and consumed by Rust tests
@@ -2056,7 +2224,7 @@ without using Rust output as producer input.
 | `account::publication::source_selection` | `crates/nsshared-control/tests/vectors/account/publication/source-selection.vec` | Route command fence (`source_selection_fence`), pending registration, Equal and nodes/egress authentication in one Network including swapped-scope and swapped-realm refusal, exact clear target and source request namespace |
 | `account::control::node_l3_route_admission` | `crates/nsshared-control/tests/vectors/account/control/node-l3-route-admission.vec` | Mapped selection versus direct host permission |
 | `account::control::node_l3_status` | `crates/nsshared-control/tests/vectors/account/control/node-l3-status.vec` | Signed event digest bytes, canonical reports, exact receipts, replaced-source and same-version/different-event fencing, rejection, authenticated FetchFailed denial and complete-empty removal |
-| `account::control::service_control` | `crates/nsshared-control/tests/vectors/account/control/service-control.vec` | Exact bytes for two Networks (`contribution_network_sessions`), receipts, failures and bootstrap results, singleton leases, carried successor heads, reverse operations, encoding, bounds, cross-Network and stale-session refusals, stream attestation references and refusals |
+| `account::control::service_control` | `crates/nsshared-control/tests/vectors/account/control/service-control.vec` | Exact bytes for two Networks (`contribution_network_sessions`), receipts, failures and bootstrap results, singleton leases, carried successor heads, reverse operations, encoding, bounds, cross-Network and stale-session refusals, stream attestation references and refusals, batched acquires and `lease.results` replies (`batched_lease_requests`, `batched_lease_replies`) |
 | `account::control::stream_attestation` | `crates/nsshared-control/tests/vectors/account/control/stream-attestation.vec`, `crates/nsshared-control/tests/vectors/account/control/service-control.vec`; Rust-only tables | Vectors: eight-item heartbeat bytes and refusals, `attestation_required` refusals and their correlation, references in lease requests. Rust-only tables (no wire item): the stream check matrix, the stream record and the bounded re-attestation and fallback rule |
 
 The route command fence sequence uses a labelled authority with the same full

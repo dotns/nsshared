@@ -28,6 +28,20 @@ pub const STREAM_NOT_ATTESTED: &str = "stream-not-attested";
 /// Signed refusal: the referenced stream attestation no longer names the current
 /// bind or its last committed declaration.
 pub const STREAM_ATTESTATION_STALE: &str = "stream-attestation-stale";
+/// The authority accepts a `lease.acquire` with several Services and answers
+/// it with per-Service results ([`MessageBody::LeaseResults`]).
+///
+/// Advertised in the signed `info.get` capability list. Without it, a caller
+/// sends exactly one Service per `lease.acquire`.
+pub const LEASE_BATCH_CAPABILITY: &str = "service_lease_batch.v1";
+/// Largest number of Services in one `lease.acquire` and its `lease.results`.
+pub const MAX_LEASE_BATCH: usize = 16;
+/// A Service whose own renewal time falls within this window after a batch's
+/// renewal time joins that batch early, in milliseconds.
+///
+/// It equals the largest renewal delay (30 seconds), so after one batch every
+/// Service of the group shares one renewal time.
+pub const LEASE_BATCH_WINDOW_MS: u64 = 30_000;
 
 /// Every message kind in schema 1. Unknown kinds are rejected.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -68,6 +82,8 @@ pub enum MessageKind {
     LeaseAcquire,
     /// Return one service use lease result.
     LeaseResult,
+    /// Return one consumer lease result per Service of a batched acquire.
+    LeaseResults,
     /// Return a fully bound port decision.
     PortResult,
     /// Cancel a proposal with a durable terminal fence.
@@ -105,6 +121,7 @@ impl MessageKind {
             Self::LeaseRefresh => "lease.refresh",
             Self::LeaseAcquire => "lease.acquire",
             Self::LeaseResult => "lease.result",
+            Self::LeaseResults => "lease.results",
             Self::PortResult => "port.result",
             Self::PortCancel => "port.cancel",
             Self::PortQuery => "port.query",
@@ -138,6 +155,7 @@ impl TryFrom<&str> for MessageKind {
             "lease.refresh" => Self::LeaseRefresh,
             "lease.acquire" => Self::LeaseAcquire,
             "lease.result" => Self::LeaseResult,
+            "lease.results" => Self::LeaseResults,
             "port.result" => Self::PortResult,
             "port.cancel" => Self::PortCancel,
             "port.query" => Self::PortQuery,
@@ -420,6 +438,8 @@ pub enum MessageBody {
     LeaseAcquire(LeaseAcquire),
     /// Per-service lease result.
     LeaseResult(LeaseResult),
+    /// Consumer results of a batched acquire, one per requested Service in request order.
+    LeaseResults(Vec<LeaseResult>),
     /// Port proposal result.
     PortResult(PortResult),
     /// Cancel one exact proposal.
@@ -459,6 +479,7 @@ impl MessageBody {
             Self::LeaseRefresh(_) => MessageKind::LeaseRefresh,
             Self::LeaseAcquire(_) => MessageKind::LeaseAcquire,
             Self::LeaseResult(_) => MessageKind::LeaseResult,
+            Self::LeaseResults(_) => MessageKind::LeaseResults,
             Self::PortResult(_) => MessageKind::PortResult,
             Self::PortCancel(_) => MessageKind::PortCancel,
             Self::PortQuery(_) => MessageKind::PortQuery,

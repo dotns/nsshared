@@ -14,7 +14,8 @@ use nsshared_control::{
     account::control::StreamExpectation, account::control::UnaryReply,
     account::control::carried_successor, account::control::validate_reverse_result,
     account::control::validate_stream_event, account::control::validate_unary_reply,
-    account::control::validate_unary_request, account::publication::PublicationSubscriptionRequest,
+    account::control::validate_unary_request, account::control::validate_unary_request_batch,
+    account::publication::PublicationSubscriptionRequest,
 };
 use nsshared_identity::keys::{IdentityKey, IdentitySecret};
 use proptest::prelude::*;
@@ -72,7 +73,22 @@ fn check_carried(
 #[test]
 fn contribution_network_sessions() {
     check_vectors(|name| {
-        !name.starts_with("lease-bound-") && !name.starts_with("stream-attestation-")
+        !name.starts_with("lease-bound-")
+            && !name.starts_with("stream-attestation-")
+            && !name.starts_with("lease-batch-")
+            && !name.starts_with("lease-single-")
+    });
+}
+
+#[test]
+fn batched_lease_requests() {
+    check_vectors(|name| name.starts_with("lease-batch-request-"));
+}
+
+#[test]
+fn batched_lease_replies() {
+    check_vectors(|name| {
+        name.starts_with("lease-batch-reply-") || name.starts_with("lease-single-reply-")
     });
 }
 
@@ -125,6 +141,7 @@ fn check_vectors(select: impl Fn(&str) -> bool) {
         };
         let bytes = v.hex("bytes");
         let accepted = v.get("decision") == "accepted";
+        let batch = v.opt("batch") == Some("yes");
         match v.get("mode") {
             "subscription" => {
                 let value = PublicationSubscriptionRequest::decode(&bytes).unwrap();
@@ -137,6 +154,41 @@ fn check_vectors(select: impl Fn(&str) -> bool) {
                     Message::decode(&envelope.payload).unwrap();
                 }
                 let result = BootstrapEnvelope::decode(&bytes).ok().and_then(|envelope| {
+                    if batch {
+                        // Batches need the explicit opt-in of an authority that implements them.
+                        assert!(
+                            PendingRequest::from_envelope(&envelope, &request_expected).is_err(),
+                            "{}",
+                            v.name()
+                        );
+                        assert!(
+                            validate_unary_request(&envelope, &request_expected).is_err(),
+                            "{}",
+                            v.name()
+                        );
+                        let pending =
+                            PendingRequest::from_envelope_batch(&envelope, &request_expected);
+                        let witnessed = envelope
+                            .verify_with_witness(&request_expected)
+                            .map_err(ServiceControlError::from)
+                            .and_then(|verified| {
+                                PendingRequest::from_verified_envelope_batch(&verified)
+                            });
+                        assert_eq!(
+                            format!("{witnessed:?}"),
+                            format!("{pending:?}"),
+                            "{}",
+                            v.name()
+                        );
+                        let ordinary = validate_unary_request_batch(&envelope, &request_expected);
+                        assert_eq!(
+                            ordinary.as_ref().ok(),
+                            pending.as_ref().ok().map(PendingRequest::message),
+                            "{}",
+                            v.name()
+                        );
+                        return ordinary.ok();
+                    }
                     let pending = PendingRequest::from_envelope(&envelope, &request_expected);
                     let witnessed = envelope
                         .verify_with_witness(&request_expected)
@@ -165,8 +217,12 @@ fn check_vectors(select: impl Fn(&str) -> bool) {
             }
             "reply" => {
                 let request = BootstrapEnvelope::decode(&v.hex("request")).unwrap();
-                let pending = PendingRequest::from_envelope(&request, &request_expected)
-                    .unwrap_or_else(|e| panic!("{} request: {e:?}", v.name()));
+                let pending = if batch {
+                    PendingRequest::from_envelope_batch(&request, &request_expected)
+                } else {
+                    PendingRequest::from_envelope(&request, &request_expected)
+                }
+                .unwrap_or_else(|e| panic!("{} request: {e:?}", v.name()));
                 assert_eq!(
                     pending.message().encode().unwrap(),
                     request.payload,

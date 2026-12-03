@@ -5,6 +5,7 @@
 mod contract;
 mod floor;
 mod floor_message;
+mod lease_batch;
 mod message;
 mod message_codec;
 mod private_service_protocol;
@@ -12,9 +13,13 @@ mod refusal;
 mod snapshot;
 
 pub use contract::*;
+pub use lease_batch::select_lease_batch;
 pub use message::*;
 pub use private_service_protocol::*;
-pub use refusal::{LeaseRefusalAction, classify_lease_refusal};
+pub use refusal::{
+    LeaseBatchRefusalAction, LeaseRefusalAction, classify_lease_batch_refusal,
+    classify_lease_refusal,
+};
 pub use snapshot::*;
 
 pub use floor::*;

@@ -112,6 +112,113 @@ def vectors():
             with_session = dict(refusal, session_seq=3)
             pair(f'{prefix}-{code}-with-session', attested, with_session, False)
 
+    def lease_batch():
+        # Several Services per acquire: one consumer result per Service, in request order.
+        network = 4
+        incarnation = dict(runtime_id=ident(14), generation=2)
+
+        def service(n, revision=1):
+            return dict(service_ref=[ident(3), ident(network), bytes([n]) * 16],
+                        listener_revision=revision, intent_digest=digest)
+
+        def ordered(items):
+            return sorted(items, key=cbor.encode_value)
+
+        def acquire(services, **body):
+            return message('lease.acquire', dict(consumer_seq=7, snapshot_revision=1,
+                                                 snapshot_digest=digest, services=services, **body))
+
+        def item(svc, result='ok', remaining=20000, **changes):
+            value = dict(**svc, grant_id=ident(13) if result == 'ok' else None, refresh_seq=None,
+                         consumer_seq=7, remaining_ms=remaining if result == 'ok' else 0,
+                         result=result, snapshot_revision=1, snapshot_digest=digest)
+            if result == 'ok':
+                value['publisher_incarnation'] = incarnation
+            value.update(changes)
+            return value
+
+        def results(items):
+            return message('lease.results', dict(results=items))
+
+        two = ordered([service(40), service(41)])
+        full = ordered([service(40 + n) for n in range(16)])
+        over = ordered([service(40 + n) for n in range(17)])
+        request = acquire(two)
+        batch = [('batch', 'yes')]
+        emit('lease-batch-request-two', 'request', envelope(cbor.encode_value(request), False), batch='yes')
+        emit('lease-batch-request-max', 'request', envelope(cbor.encode_value(acquire(full)), False), batch='yes')
+        emit('lease-batch-request-over-max', 'request', envelope(cbor.encode_value(acquire(over)), False),
+             False, batch='yes', message_valid='yes')
+        duplicate = ordered([service(40), service(40, revision=2)])
+        emit('lease-batch-request-duplicate-service', 'request',
+             envelope(cbor.encode_value(acquire(duplicate)), False), False, batch='yes', message_valid='yes')
+        emit('lease-batch-request-unsorted', 'request',
+             envelope(cbor.encode_value(acquire(list(reversed(two)))), False), False, batch='yes')
+        attested = acquire(two, max_lease_ms=120000, stream_attestation=[ident(90), 5])
+        emit('lease-batch-request-long-attested', 'request',
+             envelope(cbor.encode_value(attested), False), batch='yes')
+
+        def reply(name, req, rep, accepted=True, **fields):
+            pair(name, req, rep, accepted, fields=batch + list(fields.items()), request_nonce=60)
+
+        reply('lease-batch-reply-all-ok', request, results([item(two[0]), item(two[1])]))
+        reply('lease-batch-reply-mixed', request,
+              results([item(two[0]), item(two[1], 'publisher-not-ready')]))
+        reply('lease-batch-reply-refused-items', request,
+              results([item(two[0], 'stale-snapshot'), item(two[1], 'lease-expired')]))
+        reply('lease-batch-reply-max', acquire(full), results([item(svc) for svc in full]))
+        reply('lease-batch-reply-long', attested,
+              results([item(two[0], remaining=120000), item(two[1], remaining=90000)]))
+        reply('lease-batch-reply-above-ceiling', request,
+              results([item(two[0], remaining=30001), item(two[1])]), False, over_bound='yes')
+        reply('lease-batch-reply-missing-item', acquire(ordered([service(40), service(41), service(42)])),
+              results([item(two[0]), item(two[1])]), False)
+        reply('lease-batch-reply-extra-item', request,
+              results([item(svc) for svc in ordered([service(40), service(41), service(42)])]), False)
+        reply('lease-batch-reply-swapped', request, results([item(two[1]), item(two[0])]), False)
+        reply('lease-batch-reply-wrong-service', request,
+              results([item(two[0]), item(service(42))]), False)
+        reply('lease-batch-reply-wrong-revision', request,
+              results([item(two[0]), item(service(41, revision=2))]), False)
+        reply('lease-batch-reply-wrong-consumer-seq', request,
+              results([item(two[0]), item(two[1], consumer_seq=8)]), False)
+        reply('lease-batch-reply-wrong-snapshot', request,
+              results([item(two[0]), item(two[1], snapshot_revision=2)]), False)
+        publisher_item = item(two[1], 'stale-refresh', consumer_seq=None, refresh_seq=1,
+                              snapshot_revision=None, snapshot_digest=None)
+        reply('lease-batch-reply-publisher-item', request, results([item(two[0]), publisher_item]), False)
+        reply('lease-batch-reply-not-ready-with-grant', request,
+              results([item(two[0]), dict(item(two[1], 'publisher-not-ready'), grant_id=ident(13))]), False)
+        reply('lease-batch-reply-unknown-code', request,
+              results([item(two[0]), item(two[1], 'future-code')]), False)
+        reply('lease-batch-reply-session-error-code', request,
+              results([item(two[0]), item(two[1], 'authority-unavailable')]), False)
+        reply('lease-batch-reply-one-result', request, results([item(two[0])]), False)
+        reply('lease-batch-reply-single-result', request,
+              message('lease.result', item(two[0])), False)
+        for code in ('stale-epoch', 'unsupported-field', 'storage-unavailable'):
+            reply(f'lease-batch-reply-error-{code}', request,
+                  message('error', dict(code=code), network, None))
+        reply('lease-batch-reply-error-publisher-not-ready', request,
+              message('error', dict(code='publisher-not-ready'), network, None), False)
+        reply('lease-batch-reply-error-stream-not-attested', attested,
+              message('error', dict(code='stream-not-attested'), network, None))
+        snapshot = dict(schema=3, scope=[node, ident(3), ident(network)], snapshot_revision=2,
+                        resources=[], routes=[], listeners=[], grants=[], withdrawals=[])
+        content = cbor.encode_value(snapshot)
+        successor = dict(snapshot_revision=2,
+                         snapshot_digest=hashlib.sha256(b'ns.service.snapshot.v3\0' + content).digest(),
+                         content=content)
+        reply('lease-batch-reply-carried-successor', request,
+              message('error', dict(code='publisher-not-ready', successor=successor), network, None), False)
+        single = acquire([two[0]])
+        pair('lease-single-reply-lease-results', single, results([item(two[0]), item(two[1])]), False,
+             request_nonce=61)
+        pair('lease-single-reply-not-ready-item', single, message('lease.result', item(two[0], 'publisher-not-ready')),
+             False, request_nonce=61)
+
+    lease_batch()
+
     for network in (4, 5):
         binding = [ident(3), ident(network), 1, ident(6), 2, 3, ident(7)]
         subscription = cbor.encode([1, node, [], [], [], ident(10), 1, binding, None])

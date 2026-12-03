@@ -5,9 +5,9 @@ use crate::{
     account::control::EnvelopeDirection, account::control::EnvelopeExpectation,
     account::control::MAX_CONTROL_BODY, account::control::SERVICE_CONTROL,
     account::control::VerifiedEnvelope, service::ContractError, service::Id, service::LeaseAcquire,
-    service::Message, service::MessageBody, service::PUBLISHER_NOT_READY, service::PublisherState,
-    service::STREAM_ATTESTATION_STALE, service::STREAM_NOT_ATTESTED, service::Snapshot,
-    service::SnapshotPush, service::StreamAttestationRef,
+    service::MAX_LEASE_BATCH, service::Message, service::MessageBody, service::PUBLISHER_NOT_READY,
+    service::PublisherState, service::STREAM_ATTESTATION_STALE, service::STREAM_NOT_ATTESTED,
+    service::Snapshot, service::SnapshotPush, service::StreamAttestationRef,
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use nsshared_codec::{cbor::CborReader, cbor::CborWriter};
@@ -115,17 +115,53 @@ pub fn validate_unary_request(
     expected: &EnvelopeExpectation<'_>,
 ) -> Result<Message, ServiceControlError> {
     let verified = verify(envelope, expected, EnvelopeDirection::Request)?;
-    decode_unary_request(&verified)
+    decode_unary_request(&verified, false)
 }
 
-fn decode_unary_request(verified: &VerifiedEnvelope<'_>) -> Result<Message, ServiceControlError> {
+/// Validates an authenticated Node request that may be a batched `lease.acquire`.
+///
+/// Only an authority that implements and advertises `service_lease_batch.v1`
+/// uses this entry point. A batch carries 2 to [`MAX_LEASE_BATCH`] Services
+/// with distinct Service references.
+/// # Errors
+/// Refuses invalid authentication, subject, body, encoding or service count.
+pub fn validate_unary_request_batch(
+    envelope: &BootstrapEnvelope,
+    expected: &EnvelopeExpectation<'_>,
+) -> Result<Message, ServiceControlError> {
+    let verified = verify(envelope, expected, EnvelopeDirection::Request)?;
+    decode_unary_request(&verified, true)
+}
+
+fn decode_unary_request(
+    verified: &VerifiedEnvelope<'_>,
+    batch: bool,
+) -> Result<Message, ServiceControlError> {
     let envelope = verified.envelope();
     let message = Message::decode(&envelope.payload)?;
     require(message.subject_identity == *envelope.signer.as_bytes())?;
-    validate_request_body(&message)?;
+    validate_request_body(&message, batch)?;
     Ok(message)
 }
-fn validate_request_body(message: &Message) -> Result<(), ServiceControlError> {
+
+/// The acquire when `body` is a batched `lease.acquire` of at least two Services.
+fn lease_batch(body: &MessageBody) -> Option<&LeaseAcquire> {
+    match body {
+        MessageBody::LeaseAcquire(body) if body.services.len() > 1 => Some(body),
+        _ => None,
+    }
+}
+
+fn valid_lease_batch(body: &LeaseAcquire) -> bool {
+    (2..=MAX_LEASE_BATCH).contains(&body.services.len())
+        && body.services.iter().enumerate().all(|(index, service)| {
+            body.services[..index]
+                .iter()
+                .all(|earlier| earlier.service_ref != service.service_ref)
+        })
+}
+
+fn validate_request_body(message: &Message, batch: bool) -> Result<(), ServiceControlError> {
     require(match &message.body {
         MessageBody::RuntimeFloor
         | MessageBody::RuntimeBind(_)
@@ -139,7 +175,9 @@ fn validate_request_body(message: &Message) -> Result<(), ServiceControlError> {
         | MessageBody::PortResult(_)
         | MessageBody::PortQueryResult(_)
         | MessageBody::ServiceRetryPort(_) => true,
-        MessageBody::LeaseAcquire(body) => body.services.len() == 1,
+        MessageBody::LeaseAcquire(body) => {
+            body.services.len() == 1 || (batch && valid_lease_batch(body))
+        }
         _ => false,
     })
 }
@@ -164,6 +202,31 @@ impl PendingRequest {
         Self::from_verified_envelope(&verified)
     }
 
+    /// As [`Self::from_envelope`], also accepting a batched `lease.acquire`.
+    /// # Errors
+    /// Refuses invalid authentication or an invalid Service unary request.
+    pub fn from_envelope_batch(
+        envelope: &BootstrapEnvelope,
+        expected: &EnvelopeExpectation<'_>,
+    ) -> Result<Self, ServiceControlError> {
+        let verified = verify(envelope, expected, EnvelopeDirection::Request)?;
+        Self::from_verified_envelope_batch(&verified)
+    }
+
+    /// As [`Self::from_verified_envelope`], also accepting a batched `lease.acquire`.
+    ///
+    /// An authority uses it only while it implements and advertises
+    /// `service_lease_batch.v1`; [`Self::from_verified_envelope`] keeps
+    /// refusing batches.
+    /// # Errors
+    /// Refuses the wrong direction or operation, a missing named recipient, or
+    /// an invalid payload, including a subject mismatch or an invalid batch.
+    pub fn from_verified_envelope_batch(
+        verified: &VerifiedEnvelope<'_>,
+    ) -> Result<Self, ServiceControlError> {
+        Self::decode_verified(verified, true)
+    }
+
     /// Decodes a pending Service unary request under the trust of the witness.
     ///
     /// This decoder can succeed outside the inclusive 60-second clock-skew
@@ -176,6 +239,13 @@ impl PendingRequest {
     pub fn from_verified_envelope(
         verified: &VerifiedEnvelope<'_>,
     ) -> Result<Self, ServiceControlError> {
+        Self::decode_verified(verified, false)
+    }
+
+    fn decode_verified(
+        verified: &VerifiedEnvelope<'_>,
+        batch: bool,
+    ) -> Result<Self, ServiceControlError> {
         let envelope = verified.envelope();
         require(
             envelope.kind == SERVICE_CONTROL && envelope.direction == EnvelopeDirection::Request,
@@ -187,7 +257,7 @@ impl PendingRequest {
             require(message.subject_identity == *envelope.signer.as_bytes())?;
             message
         } else {
-            decode_unary_request(verified)?
+            decode_unary_request(verified, batch)?
         };
         Ok(Self {
             message,
@@ -268,7 +338,11 @@ pub fn validate_unary_reply(
     }
     let refusal = match &reply.body {
         MessageBody::Error(code) => Some(match code.as_str() {
-            PUBLISHER_NOT_READY => matches!(&request.body, MessageBody::LeaseAcquire(_)),
+            // A batch reports `publisher-not-ready` per Service, never for the request.
+            PUBLISHER_NOT_READY => {
+                matches!(&request.body, MessageBody::LeaseAcquire(_))
+                    && lease_batch(&request.body).is_none()
+            }
             STREAM_NOT_ATTESTED | STREAM_ATTESTATION_STALE => {
                 stream_attestation(&request.body).is_some()
             }
@@ -276,7 +350,8 @@ pub fn validate_unary_reply(
         }),
         MessageBody::PublisherNotReady(body) => Some(matches!(
             &request.body,
-            MessageBody::LeaseAcquire(acquire) if continues(acquire, &body.successor.snapshot)
+            MessageBody::LeaseAcquire(acquire)
+                if acquire.services.len() == 1 && continues(acquire, &body.successor.snapshot)
         )),
         _ => None,
     };
@@ -405,6 +480,23 @@ fn validate_pair(request: &Message, reply: &Message) -> Result<(), ServiceContro
                     && result.consumer_seq.is_none(),
             )?;
             return validate_lease_bound(result.remaining_ms, body.max_lease_ms);
+        }
+        (MessageBody::LeaseAcquire(body), MessageBody::LeaseResults(results)) => {
+            require(
+                body.services.len() > 1
+                    && results.len() == body.services.len()
+                    && results.iter().zip(&body.services).all(|(result, service)| {
+                        result.service == *service
+                            && result.consumer_seq == Some(body.consumer_seq)
+                            && result.refresh_seq.is_none()
+                            && result.snapshot_revision == Some(body.snapshot_revision)
+                            && result.snapshot_digest == Some(body.snapshot_digest)
+                    }),
+            )?;
+            for result in results {
+                validate_lease_bound(result.remaining_ms, body.max_lease_ms)?;
+            }
+            return Ok(());
         }
         (MessageBody::LeaseAcquire(body), MessageBody::LeaseResult(result)) => {
             require(

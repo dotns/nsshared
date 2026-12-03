@@ -121,6 +121,10 @@ impl MessageBody {
                 body.stream_attestation,
             )?,
             Self::LeaseResult(body) => lease_result_value(body),
+            Self::LeaseResults(items) => map(vec![(
+                "results",
+                Value::Array(items.iter().map(lease_result_value).collect()),
+            )]),
             Self::PortResult(body) | Self::PortQueryResult(body) => {
                 let mut fields = fields(proposal_value(&body.proposal));
                 fields.push(("result".into(), Value::Text(body.result.clone())));
@@ -213,6 +217,22 @@ impl MessageBody {
                 })
             }
             MessageKind::LeaseResult => Self::LeaseResult(lease_result_from_value(fields)?),
+            MessageKind::LeaseResults => {
+                let Value::Array(items) = field(fields, "results")? else {
+                    return Err(ContractError::InvalidField);
+                };
+                Self::LeaseResults(
+                    items
+                        .iter()
+                        .map(|item| {
+                            let Value::Map(fields) = item else {
+                                return Err(ContractError::InvalidField);
+                            };
+                            lease_result_from_value(fields)
+                        })
+                        .collect::<Result<_, _>>()?,
+                )
+            }
             MessageKind::PortResult => Self::PortResult(port_result_from_value(value)?),
             MessageKind::PortCancel => Self::PortCancel(proposal_from_value(value)?),
             MessageKind::PortQuery => Self::PortQuery(proposal_from_value(value)?),
