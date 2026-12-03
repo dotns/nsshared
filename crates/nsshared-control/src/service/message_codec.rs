@@ -5,6 +5,7 @@ use super::contract::{
     STREAM_ATTESTATION_FIELD, StreamAttestationRef, bytes, exact_map, field, fixed,
     lease_request_attestation, lease_request_bound, map, option_bytes, option_text, option_uint,
     optional_fixed, optional_text, optional_uint, port, text, unsigned,
+    validate_lease_results_item,
 };
 use super::message::{
     LeaseAcquire, LeaseResult, Message, MessageBody, MessageKind, PUBLISHER_NOT_READY, PortResult,
@@ -56,6 +57,63 @@ impl Message {
             body,
         })
     }
+}
+
+/// A canonical `lease.results` message whose header and results array decode
+/// while at least one item does not.
+#[derive(Debug)]
+pub(crate) struct UndecodableLeaseResults {
+    /// The decoded header. Its body is an empty `LeaseResults`.
+    pub(crate) header: Message,
+    /// Number of entries in the results array.
+    pub(crate) items: usize,
+    /// Decoder error of the first item that does not decode.
+    pub(crate) error: ContractError,
+}
+
+impl Message {
+    /// Finds the undecodable item of a `lease.results` message that
+    /// [`Self::decode`] refused.
+    ///
+    /// Returns `None` unless the bytes are canonical CBOR with a valid header
+    /// of kind `lease.results`, a body of exactly one `results` array, and at
+    /// least one array entry that fails the item checks on its own.
+    pub(crate) fn undecodable_lease_results(input: &[u8]) -> Option<UndecodableLeaseResults> {
+        let raw = RawEnvelope::decode_header(input).ok()?;
+        if raw.kind != MessageKind::LeaseResults.as_str() {
+            return None;
+        }
+        let fields = exact_map(&raw.body, &["results"]).ok()?;
+        let Value::Array(items) = field(fields, "results").ok()? else {
+            return None;
+        };
+        let error = items
+            .iter()
+            .find_map(|item| lease_results_item(item, &raw).err())?;
+        Some(UndecodableLeaseResults {
+            header: Self {
+                nsd_id: raw.nsd_id,
+                network_id: raw.network_id,
+                subject_identity: raw.subject_identity,
+                runtime_generation: raw.runtime_generation,
+                runtime_id: raw.runtime_id,
+                authority_epoch: raw.authority_epoch,
+                request_id: raw.request_id,
+                session_seq: raw.session_seq,
+                body: MessageBody::LeaseResults(Vec::new()),
+            },
+            items: items.len(),
+            error,
+        })
+    }
+}
+
+fn lease_results_item(item: &Value, envelope: &RawEnvelope) -> Result<LeaseResult, ContractError> {
+    validate_lease_results_item(item, envelope)?;
+    let Value::Map(fields) = item else {
+        return Err(ContractError::InvalidField);
+    };
+    lease_result_from_value(fields)
 }
 
 impl MessageBody {
