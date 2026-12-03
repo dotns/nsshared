@@ -1578,6 +1578,79 @@ reports installation from its existing route and grant admission.
 The explicit proxy Exit path in ns requires a current confirmation for
 new connections and existing proxy flows.
 
+### Reconnect, retry and rebind jitter
+
+Clients spread their reconnects, retries and epoch rebinds, so an authority
+restart does not bring every client back at the same moment. The helpers in
+`nsshared_control::service` draw the delays from a random source the caller
+supplies. Scheduling stays with the caller. No delay moves a deadline:
+carried permits keep their original deadlines, as in
+[Authority restart and permit continuity](#authority-restart-and-permit-continuity).
+
+**Full-jitter backoff.** Every reconnect and retry loop toward the authority
+waits `full_jitter_backoff(base, cap, n)`, a delay drawn uniformly from
+`[0, min(cap, base * 2^n)]`. This covers control stream and bind reconnects,
+authentication and setup retries, publication retries, heartbeat backoff and
+retries after a transport error.
+
+- `base` is 1 second (`RETRY_BACKOFF_BASE_MS`). Each loop keeps its existing
+  cap. A loop that used a fixed retry delay, such as the retry after a
+  transport error, uses this backoff with a 30-second cap
+  (`RETRY_BACKOFF_DEFAULT_CAP_MS`).
+- `n` is the zero-based retry index. It starts at 0 after the first failure
+  and resets after a success.
+- A retryable HTTP 503 counts as a failure and advances `n`.
+- The `Retry-After` header of a 503 is an unsigned hint. The client accepts
+  only its delta-seconds form, one or more ASCII digits, and ignores any other
+  value, including an HTTP date. It clamps the hint to 1–60 seconds and waits
+  the larger of the clamped hint and the backoff draw.
+
+**Deadline bound on retry waits.** Every retry wait is bounded by the deadline
+that the retried request keeps alive. This covers the backoff draw, the
+`Retry-After` hint and the cap of every loop. The bound takes precedence over
+all three.
+
+- The deadline is the earliest carried deadline that depends on the request,
+  directly or through the rebind it belongs to. For the bind, admission,
+  `info.get` and Service session steps of a rebind, it is `min_remaining` as
+  defined below.
+- The client starts the retry no later than 15 seconds
+  (`RETRY_DEADLINE_MARGIN_MS`) before that deadline, and at once when 15
+  seconds or less remain: `clamp_retry_wait(wait, min_remaining)`.
+- A deadline that has passed keeps nothing alive and no longer bounds the
+  wait.
+
+**Epoch rebind spread.** On authenticated evidence of an epoch advance, the
+client waits `epoch_rebind_delay(role, min_remaining)` before it starts the
+rebind. The evidence is a correlated Node liveness `runtime_rebind_required`
+with reason `authority_epoch_changed`, or an authenticated bind or floor
+result for the same runtime with a higher epoch.
+
+- The window (`RebindRole`) is 2 seconds for a gateway, 10 seconds for a Node
+  runtime with publisher listeners, and 30 seconds for a consumer-only Node
+  runtime. A gateway uses its window for its home runtime and contributions.
+- `min_remaining` is the remaining lifetime of the earliest-ending carried
+  consumer permit, publisher listener validity or runtime lease, when the
+  client accepts the evidence. The runtime lease counts from the last
+  heartbeat receipt, because retained liveness ends at the old runtime
+  deadline. Without any of them, the bound is the window.
+- The delay is drawn uniformly from `[0, min(window, min_remaining - 45 s)]`.
+  It is zero when 45 seconds or less remain (`REBIND_PERMIT_MARGIN_MS`). The
+  margin covers the rebind, its admission, the Service session and the first
+  renewal, so the delay itself lets no carried permit lapse. Retries within
+  the rebind follow the deadline bound above.
+- The clamp narrows the range. It does not move draws onto the bound, so
+  clients with similar deadlines stay spread.
+- During the delay, requests on the old bind pause until the rebind. A
+  `stale-runtime` or `stale-session` refusal that arrives during the delay
+  joins the pending rebind and does not start a rebind at once.
+- The client draws once per epoch advance. Further evidence of the same epoch
+  during the delay does not draw again. Evidence of a later epoch replaces the
+  pending rebind: the client draws again with the current `min_remaining` and
+  rebinds under the newer epoch.
+- A rebind for any other reason, including `runtime_rebind_required` with
+  reason `lease_elapsed`, starts without this delay.
+
 ### Runtime bind evidence
 
 The decoding authority advertises `service_runtime_bind.v2`
