@@ -671,8 +671,9 @@ are indistinguishable to the subscriber. When the stream ends, the subscriber
 stops polling that attempt and reconnects with a new attempt, subject to the
 ordinary handling of any genuine refusal it received. A subscriber should
 allow at least 30 seconds per poll to reduce avoidable timeouts. The session
-capture bound is 20 seconds after registration, whose duration is outside that
-bound.
+capture bound is 20 seconds. One deadline covers the authority lease check,
+subscription registration, source renewal, session publication and baseline
+refresh, so the time spent on registration counts toward the bound.
 
 A producer must not send the stream response or Service replay before
 publication capture completes unless the signed subscription declares the
