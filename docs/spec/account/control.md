@@ -1578,6 +1578,53 @@ reports installation from its existing route and grant admission.
 The explicit proxy Exit path in ns requires a current confirmation for
 new connections and existing proxy flows.
 
+### Reconnect, retry and rebind jitter
+
+Clients spread their reconnects, retries and epoch rebinds, so an authority
+restart does not bring every client back at the same moment. The helpers in
+`nsshared_control::service` draw the delays from a random source the caller
+supplies. Scheduling stays with the caller. No delay moves a deadline:
+carried permits keep their original deadlines, as in
+[Authority restart and permit continuity](#authority-restart-and-permit-continuity).
+
+**Full-jitter backoff.** Every reconnect and retry loop toward the authority
+waits `full_jitter_backoff(base, cap, n)`, a delay drawn uniformly from
+`[0, min(cap, base * 2^n)]`. This covers control stream and bind reconnects,
+authentication and setup retries, publication retries, heartbeat backoff and
+retries after a transport error.
+
+- `base` is 1 second (`RETRY_BACKOFF_BASE_MS`). Each loop keeps its existing
+  cap.
+- `n` is the zero-based retry index. It starts at 0 after the first failure
+  and resets after a success.
+- A loop with a fixed retry delay uses this backoff instead.
+- A retryable HTTP 503 counts as a failure. Its `Retry-After` header is an
+  unsigned hint. The client clamps it to 1–60 seconds and waits the larger of
+  the clamped hint and the backoff draw.
+
+**Epoch rebind spread.** On authenticated evidence of an epoch advance, the
+client waits `epoch_rebind_delay(role, min_remaining)` before it starts the
+rebind. The evidence is a correlated Node liveness `runtime_rebind_required`
+with reason `authority_epoch_changed`, or an authenticated bind or floor
+result for the same runtime with a higher epoch.
+
+- The window (`RebindRole`) is 2 seconds for a gateway, 10 seconds for a Node
+  runtime with publisher listeners, and 30 seconds for a consumer-only Node
+  runtime. A gateway uses its window for its home runtime and contributions.
+- `min_remaining` is the remaining lifetime of the earliest-ending carried
+  consumer permit or publisher listener validity when the client accepts the
+  evidence. Without either, the bound is the window.
+- The delay is drawn uniformly from `[0, min(window, min_remaining - 45 s)]`.
+  It is zero when 45 seconds or less remain (`REBIND_PERMIT_MARGIN_MS`). The
+  margin covers the rebind, its admission, the Service session and the first
+  renewal, so no carried permit lapses because of the delay.
+- The clamp narrows the range. It does not move draws onto the bound, so
+  clients with similar deadlines stay spread.
+- The client draws once per epoch advance. Further evidence during the delay
+  does not draw again.
+- A rebind for any other reason, including `runtime_rebind_required` with
+  reason `lease_elapsed`, starts without this delay.
+
 ### Runtime bind evidence
 
 The decoding authority advertises `service_runtime_bind.v2`
