@@ -5,7 +5,8 @@ use std::convert::Infallible;
 
 use nsshared_control::service::{
     CONSUMER_REBIND_WINDOW_MS, GATEWAY_REBIND_WINDOW_MS, PUBLISHER_REBIND_WINDOW_MS,
-    REBIND_PERMIT_MARGIN_MS, RETRY_BACKOFF_BASE_MS, RebindRole, epoch_rebind_delay,
+    REBIND_PERMIT_MARGIN_MS, RETRY_BACKOFF_BASE_MS, RETRY_BACKOFF_DEFAULT_CAP_MS,
+    RETRY_DEADLINE_MARGIN_MS, RebindRole, clamp_retry_wait, epoch_rebind_delay,
     full_jitter_backoff,
 };
 use proptest::prelude::*;
@@ -217,6 +218,52 @@ fn clamped_rebind_delays_stay_spread() {
     assert!(draws.iter().any(|draw| *draw < 1_000));
 }
 
+#[test]
+fn retry_waits_leave_the_margin_on_the_deadline_they_keep_alive() {
+    assert_eq!(RETRY_DEADLINE_MARGIN_MS, 15_000);
+    assert_eq!(RETRY_BACKOFF_DEFAULT_CAP_MS, 30_000);
+    for wait in [0, 1, 20_000, 30_000, u64::MAX] {
+        // Nothing carried: the wait is unchanged.
+        assert_eq!(clamp_retry_wait(wait, None), wait);
+        // 15 s or less left, or a deadline already passed in the caller's
+        // check: retry at once.
+        for remaining in [0, 1, 14_999, 15_000] {
+            assert_eq!(clamp_retry_wait(wait, Some(remaining)), 0);
+        }
+    }
+    assert_eq!(clamp_retry_wait(30_000, Some(75_000)), 30_000);
+    assert_eq!(clamp_retry_wait(30_000, Some(45_000)), 30_000);
+    assert_eq!(clamp_retry_wait(30_000, Some(40_000)), 25_000);
+    assert_eq!(clamp_retry_wait(30_000, Some(15_001)), 1);
+    assert_eq!(
+        clamp_retry_wait(u64::MAX, Some(u64::MAX)),
+        u64::MAX - 15_000
+    );
+}
+
+#[test]
+fn shed_retries_after_a_spread_rebind_keep_the_permit() {
+    // 75 s left on the earliest carried permit; the consumer-only rebind
+    // delay takes its whole 30 s range.
+    let mut remaining: u64 = 75_000;
+    let delay = epoch_rebind_delay(
+        RebindRole::ConsumerOnly,
+        Some(remaining),
+        &mut Scripted::new(&[30_000]),
+    );
+    assert_eq!(delay, 30_000);
+    remaining -= delay;
+    // `info.get` is shed with `Retry-After: 30`, then `lease.acquire` with
+    // `Retry-After: 20`. Each wait still starts the retry 15 s before the
+    // deadline at the latest.
+    for hint_ms in [30_000, 20_000] {
+        let wait = clamp_retry_wait(hint_ms, Some(remaining));
+        assert!(wait + RETRY_DEADLINE_MARGIN_MS <= remaining || wait == 0);
+        remaining -= wait;
+    }
+    assert_eq!(remaining, RETRY_DEADLINE_MARGIN_MS);
+}
+
 fn role() -> impl Strategy<Value = RebindRole> {
     prop_oneof![
         Just(RebindRole::Gateway),
@@ -239,6 +286,22 @@ proptest! {
             .min(cap);
         let delay = full_jitter_backoff(base, cap, attempt, &mut SplitMix(seed));
         prop_assert!(delay <= ceiling);
+    }
+
+    #[test]
+    fn a_retry_wait_never_passes_the_margin(
+        wait in any::<u64>(),
+        remaining in proptest::option::of(any::<u64>()),
+    ) {
+        let bounded = clamp_retry_wait(wait, remaining);
+        prop_assert!(bounded <= wait);
+        match remaining {
+            None => prop_assert_eq!(bounded, wait),
+            Some(remaining) => {
+                prop_assert!(bounded == 0 || bounded + RETRY_DEADLINE_MARGIN_MS <= remaining);
+                prop_assert!(bounded == wait || bounded == remaining.saturating_sub(RETRY_DEADLINE_MARGIN_MS));
+            }
+        }
     }
 
     #[test]
