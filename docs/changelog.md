@@ -2,8 +2,9 @@
 
 Define the `service_replay_early_v1` subscription capability so Service replay
 can proceed while the producer captures the initial publication Snapshot.
-Specify the subscriber's first-poll budget and the producer's capture refusal
-handling.
+Require same-attempt Snapshot re-polling while the stream is open. Preserve the
+base-order refusal status on every poll of an unsuccessful early capture and
+end the stream.
 
 ## 2026-12-02 [feature]
 

@@ -19,8 +19,10 @@ constant, and record the change in the changelog.
 
 ## Risks
 
-Subscribers must tolerate either order and preserve the Snapshot barrier for
-publication events. Capture refusals must retain their status after SSE starts.
+Subscribers must tolerate either order and preserve the per-attempt Snapshot
+barrier for publication events. A timeout or 503 requires re-polling the same
+attempt while its stream is open. A failed capture must end the stream and
+preserve its refusal status on every poll, including re-polls.
 
 ## Scope
 
