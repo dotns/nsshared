@@ -568,6 +568,8 @@ observations are absent. With any transport observation it is
 pair_transport, gateway_rtt]`. The three extension positions use CBOR null for
 omission; an all-null extension is refused because the four-item form is its
 unique canonical encoding. Existing four-item vectors remain byte-identical.
+A heartbeat that names a stream attestation uses the eight-item form defined in
+[Once-per-stream runtime attestation](#once-per-stream-runtime-attestation).
 `NodeHeartbeatResponse` is
 `[1, membership_scope, runtime_fence, heartbeat_response_bytes]`.
 The nested bytes are the canonical `HeartbeatRequest` and `HeartbeatResponse`
@@ -735,6 +737,13 @@ every other combination, including a known reason under the wrong code, refuses.
 | `runtime_conflict` (`RuntimeConflict`) | `runtime_stopped` (`RuntimeStopped`) | 409 | Explicit runtime stop was committed; no automatic takeover permission. |
 | `runtime_conflict` (`RuntimeConflict`) | `runtime_superseded` (`RuntimeSuperseded`) | 409 | Another process superseded this runtime; no automatic takeover permission. |
 | `authority_revoked` (`AuthorityRevoked`) | `authority_changed` (`AuthorityChanged`) | 403 | Current credential/enrollment or scoped business authority was genuinely refused. |
+| `attestation_required` (`AttestationRequired`) | `stream_not_attested` (`StreamNotAttested`) | 409 | `node.heartbeat` only: the bound stream holds no attestation matching the heartbeat's reference. |
+| `attestation_required` (`AttestationRequired`) | `attestation_stale` (`AttestationStale`) | 409 | `node.heartbeat` only: the referenced attestation no longer names the current bind or its last committed declaration. |
+
+The `attestation_required` pairs are legal only with the `node.heartbeat`
+operation, and only for a heartbeat that carried a
+[stream attestation reference](#once-per-stream-runtime-attestation).
+`validate_for_heartbeat` refuses them for a heartbeat without one.
 
 The typed code determines the [lease action](#lease-refusal-actions).
 `authority_epoch_changed` also supplies evidence for attributing a correlated
@@ -1439,11 +1448,14 @@ presence and deadlines.
 | `storage-unavailable` | `Retry` |
 | `counter-exhausted` | `Fence` |
 | `authority-unavailable` | `Retry` |
+| `stream-not-attested` | `Retry` |
+| `stream-attestation-stale` | `Retry` |
 | `scope-mismatch` | `Fence` |
 | `publisher-not-ready` (bare or carried successor) | `Fence` |
 | `runtime_rebind_required` (`lease_elapsed` or `authority_epoch_changed`) | `RebindThenRenew` |
 | `runtime_conflict` (`runtime_stopped` or `runtime_superseded`) | `Fence` |
 | `authority_revoked` (`authority_changed`) | `Fence` |
+| `attestation_required` (`stream_not_attested` or `attestation_stale`) | `Retry` |
 | Other code in a decoded M6 lease operation refusal | `Fence` |
 | Signed M6 lease operation refusal that fails to decode after authentication and correlation | `Fence` |
 
@@ -1452,7 +1464,9 @@ presence and deadlines.
 - `RebindIfAttributable` uses the same action only when the refusal is
   attributable to the epoch advance by the rule below. Otherwise fence now.
 - `Retry` keeps the existing permit at its original deadline while its
-  binding is current.
+  binding is current. After a stream attestation refusal, the caller first
+  attests the stream again, as in
+  [Once-per-stream runtime attestation](#once-per-stream-runtime-attestation).
 - `Fence` immediately ends the affected consumer permit and its flows,
   or the publisher listener validity.
 
@@ -1696,6 +1710,173 @@ gateways. Renewal scheduling leaves the lease deadline unchanged.
 The [permit continuity rules](#authority-restart-and-permit-continuity)
 also apply to long leases carried across an authority epoch advance.
 
+### Once-per-stream runtime attestation
+
+`service_stream_attestation.v1` (`STREAM_ATTESTATION_CAPABILITY`) lets a
+caller attest its committed runtime declaration once per bound stream instead
+of replaying it around every long lease operation and heartbeat. The bind, the
+declaration, long admission and the lease bounds above are unchanged. This
+section changes only how a long request names the bind and declaration it
+relies on.
+
+**Bound stream.** A bound stream is one caller byte stream that its
+terminator forwards to exactly one authority connection for the byte stream's
+whole lifetime. The terminator carries no other byte stream on that authority
+connection. Examples are a Noise session, or one bidirectional stream of a
+QUIC connection. It is not a transport connection in general:
+
+- each QUIC bidirectional stream is a separate bound stream, even within one
+  QUIC connection;
+- an HTTP(S) path through a request-routing or connection-pooling proxy has
+  no bound stream at all;
+- a new byte stream starts a new bound stream, including after a reconnect.
+
+**Negotiation.** The authority advertises the capability in its signed
+`info.get` capability list, alongside `service_runtime_bind.v2` and
+`service_lease_long.v1`, only while it implements this section.
+
+- **Authority deployment.** An authority MUST advertise the capability only
+  on a listener that every caller byte stream reaches pinned 1:1 to one
+  authority connection. It MUST NOT advertise the capability on a listener
+  that is also reachable through a request-routing or connection-pooling HTTP
+  proxy. An intermediary cannot change the signed list, so the authority must
+  not rely on one to withhold it.
+- **Caller transport.** A caller MUST send references only over a transport
+  that forwards each of its byte streams to a single upstream connection for
+  that byte stream's lifetime, such as a Noise session or a QUIC
+  bidirectional stream, whatever `info.get` says. Over any other transport,
+  including HTTPS, it keeps the per-operation pattern.
+- **Verification.** The caller authenticates the `info.get` response on the
+  same bound stream before it sends a reference on that stream. Without
+  verified support on the stream, it keeps the per-operation pattern.
+
+Requests without a reference keep their bytes and meaning. The authority
+keeps accepting the per-operation pattern, an exact declaration replay before
+and after each operation, until every consumer has migrated.
+
+**Attestation.** An authenticated `node.runtime.declare.v2` that the
+authority commits, or answers with the exact retry receipt, attests the
+stream (`StreamAttestation::accepted`). The attestation records the signer,
+the home membership, the runtime fence including the authority epoch, the
+`bind_id` and the committed receipt. The authority keeps at most one
+attestation per stream, in memory only. A later accepted declaration on the
+stream replaces it. Any declaration on the stream that the authority does not
+accept clears it, whether it is refused or fails with a retryable error such
+as `authority-unavailable` or unavailable storage. The end of the stream
+discards it. The declaration and receipt bytes are unchanged.
+
+The caller counts a stream as attested only once it holds a validated receipt
+for a declaration it sent on that stream. A declaration on the stream with no
+validated receipt, for example after a retryable error or a local timeout,
+leaves the stream not attested for the caller, even if the authority later
+accepted it. The caller attests again before its next reference.
+
+**Reference.** A long request on an attested stream names the attestation
+with `stream_attestation = [bind_id, declaration_seq]`
+(`StreamAttestationRef`). `bind_id` is the nonzero 16-byte bind evidence, and
+`declaration_seq` is the positive sequence of the attested declaration.
+
+- `LeaseAcquire`, `ListenerReady` and `LeaseRefresh` carry it as the optional
+  signed body field `stream_attestation`. The field is valid only together
+  with the explicit `max_lease_ms` of 120,000. Null, zero values and any other
+  shape are invalid. A request without the field keeps its legacy bytes.
+- `node.heartbeat` carries it as the eighth item of `NodeHeartbeatRequest`:
+  `[1, membership_scope, runtime_fence, heartbeat_request_bytes,
+  udp_reachable, pair_transport, gateway_rtt, stream_attestation]`. The three
+  observation positions keep their meaning and may each be null. A null
+  eighth item is refused, because the four- and seven-item forms are the
+  canonical encodings without a reference. Existing four- and seven-item
+  vectors remain byte-identical.
+
+A logical retry keeps the exact signed body, including its reference.
+
+**Authority check.** For a request with a reference, the authority runs
+`StreamAttestation::check` after authentication and the existing M6 binding,
+runtime, epoch and session checks, whose refusals take precedence. The check
+runs before any lease decision, durable effect or replay of a logical retry's
+result. The authority reads the current bind and its last committed v2
+receipt under the writer serialization that issues the grant or renewal. The
+checked runtime is the one the request uses for long admission. For an
+enrolled gateway this is its home Service runtime, including for contribution
+sessions in other Networks.
+
+| Condition | M6 lease request | `node.heartbeat` |
+| --- | --- | --- |
+| The stream holds no attestation for this signer, home membership, runtime fence and reference | Error `stream-not-attested` (`STREAM_NOT_ATTESTED`) | `attestation_required` / `stream_not_attested`, HTTP 409 |
+| The attested `bind_id` is not the current live bind, or the attested receipt is not that bind's last committed v2 receipt | Error `stream-attestation-stale` (`STREAM_ATTESTATION_STALE`) | `attestation_required` / `attestation_stale`, HTTP 409 |
+
+The M6 Error carries the normal refusal correlation: request ID, outer nonce,
+NSD/Network, subject, runtime pair and epoch, and no session. The heartbeat
+refusal is a [Node liveness refusal](#signed-node-liveness-refusals). The
+authority sends these refusals only for a request that carried a reference.
+`validate_unary_reply` and `NodeLivenessRefusal::validate_for_heartbeat`
+refuse them for any other request. The authority does not retain the refusal
+as the logical request's outcome, so a retry after a new attestation is
+decided afresh. A passing check leaves every existing rule in force. The
+issued lifetime is still capped by the request ceiling and the current long
+admission, and a heartbeat renews for 120 seconds only under that admission.
+
+**Proof of the binding.** The caller receives a validated success for a
+request with a reference on the stream that carried it. This shows that the
+authority found the referenced attestation on that stream, and the bind and
+declaration current, when it decided the request. The caller needs no
+confirming declaration after the operation. Before it applies the result, it
+still checks that its current local bind and committed declaration are those
+it referenced, and it applies the existing custody, session and ceiling
+checks.
+
+**Re-attestation.** The caller attests again with its current committed
+declaration before it sends another reference:
+
+- on every new bound stream;
+- after a rebind, including one caused by an authority epoch change, because
+  a replacement bind needs a fresh declaration and has a new `bind_id`;
+- after it commits a declaration with a new sequence, on every other stream
+  it keeps using;
+- after a new `machine.auth` authentication of the subject, which can revive
+  or replace the bind.
+
+Attesting an unchanged declaration again is its exact logical retry and
+leaves admission unchanged. If the authority refuses the declaration because
+the bind is no longer current, the caller follows the existing rebind path.
+
+A pending logical request keeps its reference. Once the caller has committed
+a newer declaration or replaced the bind, that reference can no longer be
+attested. The caller then ends the logical request with no lease effect and
+sends a new logical request, with new sequences and the current reference,
+under the rules for a new request.
+
+**Refusals and fallback.** `classify_lease_refusal` maps
+`stream-not-attested`, `stream-attestation-stale` and `attestation_required`
+to `Retry`, so the existing permit keeps its original deadline while its
+binding is current. Re-attestation is bounded to once per logical request per
+stream. `StreamAttestationRefusal::caller_response` gives the caller's next
+step from two facts (`StreamRefusalContext`):
+
+- whether the caller attested the stream and has since committed no new
+  declaration, replaced no bind and run no `machine.auth`;
+- whether it already attested the stream again for this logical request.
+
+| Refusal | Caller state | Next step (`StreamRefusalResponse`) |
+| --- | --- | --- |
+| `stream-not-attested`, or `attestation_required` with `stream_not_attested` | Attested the stream, nothing changed since | `PerOperation` |
+| Any stream attestation refusal | Already attested again for this logical request | `PerOperation` |
+| Any stream attestation refusal | Any other state | `AttestAndRetry` |
+
+- **`AttestAndRetry`.** The caller attests the stream again, then retries the
+  same logical request with a fresh outer nonce.
+- **`PerOperation`.** The stream does not keep the attestation. A typical
+  cause is a path that is not pinned despite the rules above.
+  - The caller stops sending references on that stream for its lifetime.
+  - It ends the logical request with no lease effect and sends a new logical
+    request without a reference, using the per-operation pattern on that
+    stream from then on.
+  - It should also stop sending references on later streams of the same
+    endpoint and transport until its endpoint or transport selection changes.
+
+On a path that does not keep the attestation, these rules cost at most one
+refused request per stream and no repeated attestation.
+
 ### Carried successor head
 
 A `publisher-not-ready` reply to LeaseAcquire may carry the consumer's
@@ -1844,6 +2025,7 @@ Code, in `crates/nsshared-control/src/account/control/` with public items at
 | `machine_token.rs` | `MachineClaims`, `TokenAudience`, `MachineTokenHeader`, `RsaJwk`, `JwkSet`, `QualifiedKeySet`, `KeySetOwner`, `StoredKeyPins`, `qualify_key_set`, `qualify_owned_key_set`, `machine_refresh_needed`, `TokenError` |
 | `reports.rs` | `ControlReportOperation`, `HeartbeatRequest`, `HeartbeatResponse`, `GatewayReport`, `GatewayCertificateObservation`, `GatewayReportResponse`, `MaterialStatusResponse` |
 | `reports/component_report.rs` | `ComponentReport`, `RelayCapability`, `RelayAdmissionMode`, `RelayDeploymentMode`, `COMPONENT_GIT_SHA_BYTES`, `MAX_COMPONENT_VERSION_BYTES`, `MAX_COMPONENT_REPORT_JSON_BYTES`, `MAX_COMPONENT_REPORT_BYTES` |
+| `stream_attestation.rs` | `StreamAttestation`, `AttestedRuntime`, `CurrentBind`, `StreamAttestationRefusal`, `StreamRefusalContext`, `StreamRefusalResponse` |
 | `reports/node.rs` | `NodeRuntimeFence`, `NodeHeartbeatRequest`, `NodeHeartbeatResponse`, `NodeDisconnectRequest`, `NodeDisconnectResponse`, `NodeReportContext`, `NodeReportError` |
 | `signed_request.rs` | `SignedAccountRequest`, `SignedUrlScope` |
 | `route_command.rs` | `RouteCommand`, `RouteAction`, `RouteReceipt`, `RouteOutcome`, `RouteResponse`, `CommittedSelection`, `RouteDecision`, `decide_route_command`, `RouteError` |
@@ -1874,7 +2056,8 @@ without using Rust output as producer input.
 | `account::publication::source_selection` | `crates/nsshared-control/tests/vectors/account/publication/source-selection.vec` | Route command fence (`source_selection_fence`), pending registration, Equal and nodes/egress authentication in one Network including swapped-scope and swapped-realm refusal, exact clear target and source request namespace |
 | `account::control::node_l3_route_admission` | `crates/nsshared-control/tests/vectors/account/control/node-l3-route-admission.vec` | Mapped selection versus direct host permission |
 | `account::control::node_l3_status` | `crates/nsshared-control/tests/vectors/account/control/node-l3-status.vec` | Signed event digest bytes, canonical reports, exact receipts, replaced-source and same-version/different-event fencing, rejection, authenticated FetchFailed denial and complete-empty removal |
-| `account::control::service_control` | `crates/nsshared-control/tests/vectors/account/control/service-control.vec` | Exact bytes for two Networks (`contribution_network_sessions`), receipts, failures and bootstrap results, singleton leases, carried successor heads, reverse operations, encoding, bounds, cross-Network and stale-session refusals |
+| `account::control::service_control` | `crates/nsshared-control/tests/vectors/account/control/service-control.vec` | Exact bytes for two Networks (`contribution_network_sessions`), receipts, failures and bootstrap results, singleton leases, carried successor heads, reverse operations, encoding, bounds, cross-Network and stale-session refusals, stream attestation references and refusals |
+| `account::control::stream_attestation` | `crates/nsshared-control/tests/vectors/account/control/stream-attestation.vec`, `crates/nsshared-control/tests/vectors/account/control/service-control.vec`; Rust-only tables | Vectors: eight-item heartbeat bytes and refusals, `attestation_required` refusals and their correlation, references in lease requests. Rust-only tables (no wire item): the stream check matrix, the stream record and the bounded re-attestation and fallback rule |
 
 The route command fence sequence uses a labelled authority with the same full
 source I, K and derived addresses across sources A and B: register a pending

@@ -1,3 +1,5 @@
+use super::{STREAM_ATTESTATION_STALE, STREAM_NOT_ATTESTED};
+
 /// Action for an authenticated, correlated refusal of the affected lease.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LeaseRefusalAction {
@@ -19,13 +21,20 @@ pub enum LeaseRefusalAction {
 /// decode failure has no lease verdict and bypasses this classifier.
 ///
 /// The caller supplies epoch attribution when required and checks current
-/// custody, grant facts and permit deadlines.
+/// custody, grant facts and permit deadlines. A stream attestation refusal
+/// ([`STREAM_NOT_ATTESTED`], [`STREAM_ATTESTATION_STALE`] or the Node liveness
+/// `attestation_required`) retries the same logical request only after the
+/// caller attests the stream again with its current committed declaration.
 #[must_use]
 pub fn classify_lease_refusal(code: &str) -> LeaseRefusalAction {
     match code {
         "stale-epoch" | "runtime_rebind_required" => LeaseRefusalAction::RebindThenRenew,
         "stale-runtime" | "stale-session" => LeaseRefusalAction::RebindIfAttributable,
-        "authority-unavailable" | "storage-unavailable" => LeaseRefusalAction::Retry,
+        "authority-unavailable"
+        | "storage-unavailable"
+        | STREAM_NOT_ATTESTED
+        | STREAM_ATTESTATION_STALE
+        | "attestation_required" => LeaseRefusalAction::Retry,
         _ => LeaseRefusalAction::Fence,
     }
 }

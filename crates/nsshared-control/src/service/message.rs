@@ -1,6 +1,6 @@
 //! Strongly typed service-control messages. The raw CBOR value is private.
 
-use super::contract::{Digest, Id, Identity, ReportContent, ServiceRef};
+use super::contract::{Digest, Id, Identity, ReportContent, ServiceRef, StreamAttestationRef};
 use super::snapshot::PublisherIncarnation;
 
 /// Signed acquire refusal for an authorized successor awaiting confirmation.
@@ -17,6 +17,17 @@ pub const SUCCESSOR_HEAD_CAPABILITY: &str = "service_successor_head.v1";
 pub const LONG_LEASE_CAPABILITY: &str = "service_lease_long.v1";
 /// The decoding authority supports bind-instance evidence for long Service leases.
 pub const RUNTIME_BIND_V2_CAPABILITY: &str = "service_runtime_bind.v2";
+/// The authority on this bound stream accepts one runtime declaration per stream.
+///
+/// Advertised in the signed `info.get` capability list of the same stream.
+/// Later long lease requests and Node heartbeats on that stream carry a
+/// [`StreamAttestationRef`] instead of replaying the declaration.
+pub const STREAM_ATTESTATION_CAPABILITY: &str = "service_stream_attestation.v1";
+/// Signed refusal: the bound stream holds no attestation matching the request reference.
+pub const STREAM_NOT_ATTESTED: &str = "stream-not-attested";
+/// Signed refusal: the referenced stream attestation no longer names the current
+/// bind or its last committed declaration.
+pub const STREAM_ATTESTATION_STALE: &str = "stream-attestation-stale";
 
 /// Every message kind in schema 1. Unknown kinds are rejected.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -240,6 +251,9 @@ pub struct ReadyProof {
     pub enforcement_policy_digest: Digest,
     /// Maximum accepted reply duration, in milliseconds. The legacy bound is omitted on the wire.
     pub max_lease_ms: u64,
+    /// Attestation of the bound stream carrying this request; requires the long ceiling.
+    /// `None` keeps the per-operation declaration pattern and omits the field on the wire.
+    pub stream_attestation: Option<StreamAttestationRef>,
 }
 
 /// One consumer service request.
@@ -266,6 +280,9 @@ pub struct LeaseAcquire {
     pub services: Vec<ServiceLeaseRef>,
     /// Maximum accepted reply duration, in milliseconds. The legacy bound is omitted on the wire.
     pub max_lease_ms: u64,
+    /// Attestation of the bound stream carrying this request; requires the long ceiling.
+    /// `None` keeps the per-operation declaration pattern and omits the field on the wire.
+    pub stream_attestation: Option<StreamAttestationRef>,
 }
 
 /// One service lease result.

@@ -1,7 +1,9 @@
 //! Exact body schemas for every service-control message kind.
 
 use super::*;
-use crate::service::{PUBLISHER_NOT_READY, PublisherIncarnation};
+use crate::service::{
+    PUBLISHER_NOT_READY, PublisherIncarnation, STREAM_ATTESTATION_STALE, STREAM_NOT_ATTESTED,
+};
 
 type Fields<'a> = &'a [(String, Value)];
 
@@ -177,7 +179,6 @@ pub(super) fn validate(envelope: &Envelope) -> Result<(), ContractError> {
                     "snapshot_revision",
                     "snapshot_digest",
                     "enforcement_policy_digest",
-                    LEASE_BOUND_FIELD,
                 ],
             )?;
             proposal_binding(fields, envelope)?;
@@ -195,7 +196,6 @@ pub(super) fn validate(envelope: &Envelope) -> Result<(), ContractError> {
                     "snapshot_revision",
                     "snapshot_digest",
                     "services",
-                    LEASE_BOUND_FIELD,
                 ],
             )?;
             nonzero(field(fields, "consumer_seq")?)?;
@@ -343,7 +343,11 @@ pub(super) fn validate(envelope: &Envelope) -> Result<(), ContractError> {
             if !ERROR_CODES.contains(&code)
                 && !matches!(
                     code,
-                    "authority-unavailable" | "scope-mismatch" | PUBLISHER_NOT_READY
+                    "authority-unavailable"
+                        | "scope-mismatch"
+                        | PUBLISHER_NOT_READY
+                        | STREAM_NOT_ATTESTED
+                        | STREAM_ATTESTATION_STALE
                 )
             {
                 return Err(ContractError::UnsupportedField);
@@ -413,18 +417,23 @@ fn service_ref(value: &Value, envelope: &Envelope) -> Result<ServiceRef, Contrac
     Ok(reference)
 }
 
+/// Checks the required names plus the optional long ceiling and stream attestation.
+/// A stream attestation reference requires the explicit long ceiling.
 fn lease_request_fields<'a>(value: &'a Value, names: &[&str]) -> Result<Fields<'a>, ContractError> {
     let Value::Map(body) = value else {
         return Err(ContractError::InvalidField);
     };
-    // The last name is the sole optional field.
-    let names = if field(body, LEASE_BOUND_FIELD).is_ok() {
-        names
-    } else {
-        &names[..names.len() - 1]
-    };
-    let fields = exact_map(value, names)?;
-    lease_request_bound(fields)?;
+    let mut names = names.to_vec();
+    for optional in [LEASE_BOUND_FIELD, STREAM_ATTESTATION_FIELD] {
+        if field(body, optional).is_ok() {
+            names.push(optional);
+        }
+    }
+    let fields = exact_map(value, &names)?;
+    let bound = lease_request_bound(fields)?;
+    if lease_request_attestation(fields)?.is_some() && bound != LONG_MAX_LEASE_MS {
+        return Err(ContractError::InvalidField);
+    }
     Ok(fields)
 }
 
