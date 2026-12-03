@@ -21,8 +21,8 @@ pub use registry::{
 };
 pub use snapshot_refresh::{
     MAX_SNAPSHOT_REFRESH_BYTES, MAX_SNAPSHOT_REFRESH_EVENT_BYTES, SNAPSHOT_REFRESH_CAPABILITY,
-    SnapshotRefresh, SnapshotRefreshError, SnapshotRefreshExpectation,
-    validate_snapshot_refresh_event,
+    SNAPSHOT_REFRESH_ON_CHANGE_CAPABILITY, SnapshotRefresh, SnapshotRefreshError,
+    SnapshotRefreshExpectation, validate_snapshot_refresh_event,
 };
 pub use snapshot_request::{
     MAX_SNAPSHOT_REQUEST_BYTES, MAX_SNAPSHOT_SCOPES, PublicationSnapshotRequest,
