@@ -74,6 +74,44 @@ def vectors():
             invalid['body']['max_lease_ms'] = value
             emit(f'{prefix}-{name}', 'request', envelope(cbor.encode_value(invalid), False), False)
 
+    def stream_attestation(request, reply, network):
+        # A long request on an attested stream names [bind_id, declaration_seq].
+        if network != 4:
+            return
+        kind = request['kind']
+        attested = copy.deepcopy(request)
+        attested['body']['max_lease_ms'] = 120000
+        attested['body']['stream_attestation'] = [ident(90), 5]
+        prefix = f'stream-attestation-request-{kind}'
+        emit(f'{prefix}-valid', 'request', envelope(cbor.encode_value(attested), False))
+        legacy = copy.deepcopy(attested)
+        del legacy['body']['max_lease_ms']
+        emit(f'{prefix}-without-long-ceiling', 'request',
+             envelope(cbor.encode_value(legacy), False), False, message_valid='no')
+        for name, value in [('zero-bind-id', [bytes(16), 5]), ('short-bind-id', [bytes([90]) * 15, 5]),
+                            ('zero-sequence', [ident(90), 0]),
+                            ('null', None), ('one-item', [ident(90)]),
+                            ('three-items', [ident(90), 5, 1]), ('map', dict(bind_id=ident(90)))]:
+            invalid = copy.deepcopy(attested)
+            invalid['body']['stream_attestation'] = value
+            emit(f'{prefix}-{name}', 'request', envelope(cbor.encode_value(invalid), False), False)
+        prefix = f'stream-attestation-reply-{kind}'
+        long_reply = copy.deepcopy(reply)
+        long_reply['body']['remaining_ms'] = 120000
+        pair(f'{prefix}-long', attested, long_reply)
+        over = copy.deepcopy(reply)
+        over['body']['remaining_ms'] = 120001
+        pair(f'{prefix}-above-long', attested, over, False)
+        long_request = copy.deepcopy(attested)
+        del long_request['body']['stream_attestation']
+        for code in ('stream-not-attested', 'stream-attestation-stale'):
+            refusal = message('error', dict(code=code), network, None)
+            pair(f'{prefix}-{code}', attested, refusal)
+            # Only a request that named an attestation can receive these codes.
+            pair(f'{prefix}-unsolicited-{code}', long_request, refusal, False)
+            with_session = dict(refusal, session_seq=3)
+            pair(f'{prefix}-{code}-with-session', attested, with_session, False)
+
     for network in (4, 5):
         binding = [ident(3), ident(network), 1, ident(6), 2, 3, ident(7)]
         subscription = cbor.encode([1, node, [], [], [], ident(10), 1, binding, None])
@@ -89,6 +127,7 @@ def vectors():
         lease = message('lease.result', dict(**result, publisher_incarnation=incarnation), network)
         pair(f"lease-{network}", acquire, lease)
         lease_bound(acquire, lease, network)
+        stream_attestation(acquire, lease, network)
         pair(f"lease-retry-{network}", acquire, lease, request_nonce=30+network)
         emit(f'lease-null-reply-{network}', 'reply', envelope(cbor.encode(None), nonce=20+network), False,
              request=envelope(cbor.encode_value(acquire), False, nonce=20+network), outcome='message')
@@ -175,6 +214,7 @@ def vectors():
             reply = message('lease.result', publisher, network)
             pair(f'{kind}-{network}', request, reply)
             lease_bound(request, reply, network)
+            stream_attestation(request, reply, network)
             bad = copy.deepcopy(reply); bad['body']['refresh_seq'] = 2
             pair(f'{kind}-wrong-sequence-{network}', request, bad, False)
         report_content = cbor.encode_value(dict(scope=[node, ident(3), ident(network)], strict_mode=False, declarations=[]))

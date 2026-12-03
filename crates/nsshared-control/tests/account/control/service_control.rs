@@ -71,7 +71,19 @@ fn check_carried(
 
 #[test]
 fn contribution_network_sessions() {
-    check_vectors(|name| !name.starts_with("lease-bound-"));
+    check_vectors(|name| {
+        !name.starts_with("lease-bound-") && !name.starts_with("stream-attestation-")
+    });
+}
+
+#[test]
+fn signed_stream_attestation_requests() {
+    check_vectors(|name| name.starts_with("stream-attestation-request-"));
+}
+
+#[test]
+fn signed_stream_attestation_replies() {
+    check_vectors(|name| name.starts_with("stream-attestation-reply-"));
 }
 
 #[test]
@@ -473,6 +485,7 @@ fn acquire(revision: u64) -> Message {
         session_seq: Some(3),
         body: MessageBody::LeaseAcquire(LeaseAcquire {
             max_lease_ms: MAX_LEASE_MS,
+            stream_attestation: None,
             consumer_seq: 1,
             snapshot_revision: revision,
             snapshot_digest: [8; 32],

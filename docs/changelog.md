@@ -1,5 +1,35 @@
 ## 2026-12-03 [feature]
 
+Define `service_stream_attestation.v1` so a caller attests its committed
+runtime declaration once per bound stream. Long `LeaseAcquire`,
+`ListenerReady` and `LeaseRefresh` requests carry an optional signed
+`stream_attestation` reference with the long ceiling, and `node.heartbeat`
+carries it as an eighth item. NSD refuses a reference the stream cannot honor
+with `stream-not-attested` or `stream-attestation-stale`, or with the
+heartbeat-only `attestation_required` liveness refusal, all classified as
+`Retry`. A bound stream is a byte stream pinned 1:1 to one authority
+connection, such as a Noise session or a QUIC bidirectional stream. NSD
+advertises the capability only on listeners every caller byte stream reaches
+pinned, and callers send references only over such transports. Re-attestation
+is bounded to once per logical request per stream; after that, or after
+`stream-not-attested` on a stream attested with nothing changed since, the
+caller stops sending references on the stream and uses the per-operation
+pattern (`StreamAttestationRefusal::caller_response`). Requests without a
+reference keep their bytes, and NSD keeps accepting the per-operation
+declaration pattern. `LeaseAcquire`, `ReadyProof` and `NodeHeartbeatRequest`
+gain a field, and the liveness refusal enums gain variants. Struct literals and exhaustive matches must be updated; this is
+allowed because 0.28.0 follows 0.27.0 on a new 0.x line.
+
+## 2026-12-03 [fix]
+
+Correct the publication capture bound. The 20-second deadline starts before
+registration, so registration counts toward it. On the early path it bounds
+the whole startup, including baseline refresh. In the base order it bounds the
+lease check and registration, source renewal consumes the time left for
+session publication, and baseline refresh is not bounded.
+
+## 2026-12-03 [feature]
+
 Define the `service_replay_early_v1` subscription capability so Service replay
 can proceed while the producer captures the initial publication Snapshot.
 Require same-attempt Snapshot re-polling while the stream is open. Preserve the

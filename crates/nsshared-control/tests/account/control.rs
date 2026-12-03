@@ -9,6 +9,7 @@ mod registration_receipt;
 mod reports;
 mod runtime_declaration;
 mod service_control;
+mod stream_attestation;
 
 mod node_record_report;
 

@@ -670,9 +670,22 @@ Store and session-capture failures both return HTTP 503 with a text body and
 are indistinguishable to the subscriber. When the stream ends, the subscriber
 stops polling that attempt and reconnects with a new attempt, subject to the
 ordinary handling of any genuine refusal it received. A subscriber should
-allow at least 30 seconds per poll to reduce avoidable timeouts. The session
-capture bound is 20 seconds after registration, whose duration is outside that
-bound.
+allow at least 30 seconds per poll to reduce avoidable timeouts.
+
+The session capture bound is one 20-second deadline. It starts once the
+producer has prepared the subscription stream, before the authority lease
+check and registration, so registration counts toward it. What it bounds
+depends on the path:
+
+- On the early path, the deadline bounds the whole startup: the lease check,
+  registration, source renewal, session publication and, for a
+  `snapshot_refresh_v1` subscriber, baseline refresh.
+- In the base order, the lease check and registration must finish within the
+  deadline. Source renewal then runs without being cancelled at the deadline,
+  and session publication gets only the time that remains, so source renewal
+  also counts toward the bound. Baseline refresh, which follows session
+  publication for a `snapshot_refresh_v1` subscriber, is not bounded by the
+  deadline.
 
 A producer must not send the stream response or Service replay before
 publication capture completes unless the signed subscription declares the
