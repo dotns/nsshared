@@ -95,13 +95,24 @@ pub enum ServiceControlError {
     /// [`LeaseBatchRefusalAction::Unbatch`].
     #[error("undecodable service lease batch item: {0}")]
     LeaseBatchItem(ContractError),
+    /// A signed `lease.results` reply correlated with a pending batched
+    /// `lease.acquire`, with one entry per requested Service, whose entries
+    /// decode but do not answer the batch. The boxed error is the refusal the
+    /// reply would otherwise get: [`Self::LeaseBound`] for an entry above the
+    /// request's ceiling, [`Self::Context`] for an entry with another Service,
+    /// consumer sequence or snapshot, or [`Self::Message`] for entries out of
+    /// request order or a repeated Service. The reply carries no verdict for
+    /// any Service; [`Self::lease_batch_action`] gives
+    /// [`LeaseBatchRefusalAction::Unbatch`].
+    #[error("invalid service lease batch reply: {0}")]
+    LeaseBatchReply(Box<ServiceControlError>),
 }
 
 impl ServiceControlError {
     /// The batch action for this refusal of a reply to a batched `lease.acquire`.
     ///
-    /// [`Self::LeaseBatchItem`] gives [`LeaseBatchRefusalAction::Unbatch`]:
-    /// the caller withdraws batch support for the endpoint and epoch, keeps
+    /// [`Self::LeaseBatchItem`] and [`Self::LeaseBatchReply`] give
+    /// [`LeaseBatchRefusalAction::Unbatch`]: the caller withdraws batch support for the endpoint and epoch, keeps
     /// every permit to its original deadline, and sends each Service in its
     /// own single-Service request. Every other error gives `None`: the reply
     /// has no verdict and no lease effect, batch support stays, and the
@@ -109,7 +120,9 @@ impl ServiceControlError {
     #[must_use]
     pub const fn lease_batch_action(&self) -> Option<LeaseBatchRefusalAction> {
         match self {
-            Self::LeaseBatchItem(_) => Some(LeaseBatchRefusalAction::Unbatch),
+            Self::LeaseBatchItem(_) | Self::LeaseBatchReply(_) => {
+                Some(LeaseBatchRefusalAction::Unbatch)
+            }
             _ => None,
         }
     }
@@ -353,9 +366,8 @@ pub fn validate_unary_reply(
         require(accepts_receipt(&request.body))?;
         return Ok(UnaryReply::Receipt);
     }
-    let reply = Message::decode(&envelope.payload).map_err(|error| {
-        undecodable_batch_item(request, &envelope.payload).unwrap_or_else(|| error.into())
-    })?;
+    let reply = Message::decode(&envelope.payload)
+        .map_err(|error| refused_batch_reply(request, &envelope.payload, error))?;
     require(same_context(request, &reply))?;
     let bootstrap = matches!(
         request.body,
@@ -402,25 +414,64 @@ pub fn validate_unary_reply(
     if let Some(floor) = &pending.floor {
         floor.validate_accepted(&reply)?;
     } else {
-        validate_pair(request, &reply)?;
+        validate_pair(request, &reply)
+            .map_err(|error| invalid_batch_reply(request, &reply, error))?;
     }
     Ok(UnaryReply::Message(reply))
 }
-/// The Unbatch refusal for a `lease.results` reply that [`Message::decode`]
-/// refused because of an item.
+/// The refusal for a reply that [`Message::decode`] refused.
 ///
 /// The caller has already authenticated the reply and correlated its signer,
-/// recipient and outer nonce with `request`. The header must also match the
-/// batch's NSD, Network, subject, request ID, runtime pair, epoch and session,
-/// and the results array must have one entry per requested Service.
-fn undecodable_batch_item(request: &Message, payload: &[u8]) -> Option<ServiceControlError> {
-    let batch = lease_batch(&request.body)?;
-    let reply = Message::undecodable_lease_results(payload)?;
-    (same_context(request, &reply.header)
+/// recipient and outer nonce with `request`. For a batch, a `lease.results`
+/// reply is an Unbatch refusal when its header also matches the batch's NSD,
+/// Network, subject, request ID, runtime pair, epoch and session and its
+/// results array has one entry per requested Service: an entry that does not
+/// decode gives [`ServiceControlError::LeaseBatchItem`], and entries that each
+/// decode but are out of order or repeated give
+/// [`ServiceControlError::LeaseBatchReply`]. Any other reply keeps `error`.
+fn refused_batch_reply(
+    request: &Message,
+    payload: &[u8],
+    error: ContractError,
+) -> ServiceControlError {
+    let Some(batch) = lease_batch(&request.body) else {
+        return error.into();
+    };
+    let Some(reply) = Message::refused_lease_results(payload) else {
+        return error.into();
+    };
+    if !(same_context(request, &reply.header)
         && reply.header.authority_epoch == request.authority_epoch
         && reply.header.session_seq == request.session_seq
         && reply.items == batch.services.len())
-    .then_some(ServiceControlError::LeaseBatchItem(reply.error))
+    {
+        return error.into();
+    }
+    match reply.item_error {
+        Some(item) => ServiceControlError::LeaseBatchItem(item),
+        None => ServiceControlError::LeaseBatchReply(Box::new(error.into())),
+    }
+}
+
+/// The refusal for a decoded, correlated reply that [`validate_pair`] refused.
+///
+/// A `lease.results` reply to a batch with one entry per requested Service
+/// gives [`ServiceControlError::LeaseBatchReply`]: an entry is above the
+/// request's ceiling or has another Service, consumer sequence or snapshot.
+/// A reply with another entry count, or to any other request, keeps `error`.
+fn invalid_batch_reply(
+    request: &Message,
+    reply: &Message,
+    error: ServiceControlError,
+) -> ServiceControlError {
+    match (lease_batch(&request.body), &reply.body) {
+        (Some(batch), MessageBody::LeaseResults(results))
+            if results.len() == batch.services.len() =>
+        {
+            ServiceControlError::LeaseBatchReply(Box::new(error))
+        }
+        _ => error,
+    }
 }
 
 /// The stream attestation reference carried by a lease request, if any.
