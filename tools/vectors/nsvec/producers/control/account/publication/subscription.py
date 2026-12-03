@@ -22,6 +22,8 @@ def vectors():
                     ("decision", "accepted" if accepted else "refused")])
 
     emit("populated", base)
+    emit("service-replay-early",
+         base[:3] + [["service_replay_early_v1", "snapshot_refresh_v1"]] + base[4:])
     emit("empty", [1, subscriber, [], [], [], bytes([3]) * 16, 1, None])
     emit("max-attempt", base[:6] + [2**32 - 1, None])
     emit("max-lists", [1, subscriber,

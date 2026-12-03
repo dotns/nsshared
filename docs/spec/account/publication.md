@@ -637,6 +637,59 @@ carrier. Refusals are typed by `publication::SnapshotRefreshError`: `Contract`,
 `Envelope`, `Source`, `Encoding`, `Signer`, `Recipient`, `Attempt`, `Scope`,
 `Binding` and `Stale`.
 
+### Early Service replay
+
+A subscriber opts in by listing `service_replay_early_v1`
+(`publication::SERVICE_REPLAY_EARLY_CAPABILITY`) in its signed subscription
+capabilities. The capability grants nothing. Service replay consists of the
+`service.control.v1` events the producer sends for the bound session when the
+stream opens.
+
+An opted-in subscriber keeps reading the shared stream and applies valid
+`service.control.v1` events as they arrive, including before accepting the
+first publication Snapshot of that subscription attempt. Service event
+validation and application follow the existing [Service control rules](control.md#stream-events).
+A later capture refusal leaves already applied Service events in effect under
+those rules.
+
+Before accepting the first Snapshot of each attempt, the subscriber buffers
+`config-envelope.v1` events as they arrive. The buffer may hold at most 8 MiB
+of framed event bytes per attempt. Exceeding that bound terminates the stream
+and discards the entire buffer without installing any of its events. After
+accepting the Snapshot, the subscriber processes the held events in arrival
+order under the ordinary per-key publication decisions before applying later
+publication events. The subscriber ignores `config-snapshot-refresh.v1` hints
+that arrive before that Snapshot.
+
+On the early path, the producer holds `config.snapshot` polls of the attempt
+until capture succeeds or fails. Before accepting the first Snapshot, if a poll
+times out or returns HTTP 503 while the attempt's stream is still open, the
+subscriber must repeat the poll on the same attempt with a fresh correlation
+and bounded backoff.
+Store and session-capture failures both return HTTP 503 with a text body and
+are indistinguishable to the subscriber. When the stream ends, the subscriber
+stops polling that attempt and reconnects with a new attempt, subject to the
+ordinary handling of any genuine refusal it received. A subscriber should
+allow at least 30 seconds per poll to reduce avoidable timeouts. The session
+capture bound is 20 seconds after registration, whose duration is outside that
+bound.
+
+A producer must not send the stream response or Service replay before
+publication capture completes unless the signed subscription declares the
+capability. If it declares the capability, the producer may send both early.
+Subscription authentication, scope authorization, and comparison of the
+`service_control` tuple with the persisted admitted session must all precede
+the response and replay. Only publication capture may be deferred. If an
+early-path capture fails, the producer must end the stream and answer every
+poll for that attempt with the status the base order would have returned for
+the stream request, including re-polls that race with stream closure. HTTP 503
+means transient failure and HTTP 403 means genuine refusal, as in the base
+order. Removal of the failed attempt's registration does not justify a 403.
+
+In the base order, publication capture precedes the stream response and Service
+replay. A producer that ignores the capability keeps the base order. An
+opted-in subscriber must tolerate both orders.
+
 ## Snapshot poll requests
 
 ### Operation and endpoint
