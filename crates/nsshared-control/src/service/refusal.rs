@@ -38,3 +38,34 @@ pub fn classify_lease_refusal(code: &str) -> LeaseRefusalAction {
         _ => LeaseRefusalAction::Fence,
     }
 }
+
+/// Action for an authenticated, correlated refusal of a whole batched
+/// `lease.acquire` (a signed Error answering the request, not a per-Service result).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LeaseBatchRefusalAction {
+    /// The authority did not accept the batch form. Withdraw verified batch
+    /// support for this endpoint and send each Service in its own
+    /// single-Service request. Every permit keeps its original deadline.
+    Unbatch,
+    /// Apply this action to every Service of the batch, as for a
+    /// single-Service refusal with the same code.
+    Each(LeaseRefusalAction),
+}
+
+/// Classifies the exact code of a request-level refusal of a batched acquire.
+///
+/// `unsupported-field`, `unsupported-version` and `invalid-encoding` answer
+/// the batch form itself, so they return [`LeaseBatchRefusalAction::Unbatch`].
+/// A single-Service request refused with one of them is fenced as usual.
+/// Every other code applies [`classify_lease_refusal`] to each Service.
+/// Per-Service results of a `lease.results` reply use [`classify_lease_refusal`]
+/// directly.
+#[must_use]
+pub fn classify_lease_batch_refusal(code: &str) -> LeaseBatchRefusalAction {
+    match code {
+        "unsupported-field" | "unsupported-version" | "invalid-encoding" => {
+            LeaseBatchRefusalAction::Unbatch
+        }
+        _ => LeaseBatchRefusalAction::Each(classify_lease_refusal(code)),
+    }
+}
