@@ -5,9 +5,10 @@ use crate::{
     account::control::EnvelopeDirection, account::control::EnvelopeExpectation,
     account::control::MAX_CONTROL_BODY, account::control::SERVICE_CONTROL,
     account::control::VerifiedEnvelope, service::ContractError, service::Id, service::LeaseAcquire,
-    service::MAX_LEASE_BATCH, service::Message, service::MessageBody, service::PUBLISHER_NOT_READY,
-    service::PublisherState, service::STREAM_ATTESTATION_STALE, service::STREAM_NOT_ATTESTED,
-    service::Snapshot, service::SnapshotPush, service::StreamAttestationRef,
+    service::LeaseBatchRefusalAction, service::MAX_LEASE_BATCH, service::Message,
+    service::MessageBody, service::PUBLISHER_NOT_READY, service::PublisherState,
+    service::STREAM_ATTESTATION_STALE, service::STREAM_NOT_ATTESTED, service::Snapshot,
+    service::SnapshotPush, service::StreamAttestationRef,
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use nsshared_codec::{cbor::CborReader, cbor::CborWriter};
@@ -87,6 +88,31 @@ pub enum ServiceControlError {
     /// SSE data is not canonical bounded base64url.
     #[error("invalid service control event encoding")]
     Encoding,
+    /// A signed `lease.results` reply correlated with a pending batched
+    /// `lease.acquire` has an item that does not decode, such as an item code
+    /// this library does not know. The reply carries no verdict for any
+    /// Service; [`Self::lease_batch_action`] gives
+    /// [`LeaseBatchRefusalAction::Unbatch`].
+    #[error("undecodable service lease batch item: {0}")]
+    LeaseBatchItem(ContractError),
+}
+
+impl ServiceControlError {
+    /// The batch action for this refusal of a reply to a batched `lease.acquire`.
+    ///
+    /// [`Self::LeaseBatchItem`] gives [`LeaseBatchRefusalAction::Unbatch`]:
+    /// the caller withdraws batch support for the endpoint and epoch, keeps
+    /// every permit to its original deadline, and sends each Service in its
+    /// own single-Service request. Every other error gives `None`: the reply
+    /// has no verdict and no lease effect, batch support stays, and the
+    /// caller handles the request as unanswered.
+    #[must_use]
+    pub const fn lease_batch_action(&self) -> Option<LeaseBatchRefusalAction> {
+        match self {
+            Self::LeaseBatchItem(_) => Some(LeaseBatchRefusalAction::Unbatch),
+            _ => None,
+        }
+    }
 }
 fn require(value: bool) -> Result<(), ServiceControlError> {
     if value {
@@ -327,7 +353,9 @@ pub fn validate_unary_reply(
         require(accepts_receipt(&request.body))?;
         return Ok(UnaryReply::Receipt);
     }
-    let reply = Message::decode(&envelope.payload)?;
+    let reply = Message::decode(&envelope.payload).map_err(|error| {
+        undecodable_batch_item(request, &envelope.payload).unwrap_or_else(|| error.into())
+    })?;
     require(same_context(request, &reply))?;
     let bootstrap = matches!(
         request.body,
@@ -378,6 +406,23 @@ pub fn validate_unary_reply(
     }
     Ok(UnaryReply::Message(reply))
 }
+/// The Unbatch refusal for a `lease.results` reply that [`Message::decode`]
+/// refused because of an item.
+///
+/// The caller has already authenticated the reply and correlated its signer,
+/// recipient and outer nonce with `request`. The header must also match the
+/// batch's NSD, Network, subject, request ID, runtime pair, epoch and session,
+/// and the results array must have one entry per requested Service.
+fn undecodable_batch_item(request: &Message, payload: &[u8]) -> Option<ServiceControlError> {
+    let batch = lease_batch(&request.body)?;
+    let reply = Message::undecodable_lease_results(payload)?;
+    (same_context(request, &reply.header)
+        && reply.header.authority_epoch == request.authority_epoch
+        && reply.header.session_seq == request.session_seq
+        && reply.items == batch.services.len())
+    .then_some(ServiceControlError::LeaseBatchItem(reply.error))
+}
+
 /// The stream attestation reference carried by a lease request, if any.
 fn stream_attestation(body: &MessageBody) -> Option<StreamAttestationRef> {
     match body {

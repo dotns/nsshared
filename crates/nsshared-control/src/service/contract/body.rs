@@ -391,7 +391,7 @@ fn service_ref(value: &Value, envelope: &Envelope) -> Result<ServiceRef, Contrac
 
 /// Checks one `lease.result` body. A batch item is a consumer result that may
 /// also carry the per-Service `publisher-not-ready` refusal.
-fn lease_result<'a>(
+pub(super) fn lease_result<'a>(
     value: &'a Value,
     envelope: &Envelope,
     batch_item: bool,
