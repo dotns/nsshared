@@ -15,6 +15,9 @@ use nsshared_identity::keys::IdentityKey;
 use nsshared_identity::realm::RealmId;
 use nsshared_identity::record::{MAX_NETWORK_IDENTITY_PROOF_BYTES, NetworkIdentityProof};
 
+/// Subscription capability opting into Service replay before the initial publication Snapshot.
+pub const SERVICE_REPLAY_EARLY_CAPABILITY: &str = "service_replay_early_v1";
+
 /// Maximum exact requested scopes and public ingress indices.
 pub const MAX_SUBSCRIPTION_SCOPES: usize = 32;
 /// Maximum canonical request payload, excluding the signed carrier.
