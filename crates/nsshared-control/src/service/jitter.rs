@@ -8,6 +8,11 @@ use rand_core::Rng;
 
 /// Base delay of every reconnect and retry backoff, in milliseconds.
 pub const RETRY_BACKOFF_BASE_MS: u64 = 1_000;
+/// Backoff cap of a retry loop that used a fixed delay, in milliseconds.
+pub const RETRY_BACKOFF_DEFAULT_CAP_MS: u64 = 30_000;
+/// Lifetime a retry wait leaves on the earliest deadline the retried request
+/// keeps alive, in milliseconds.
+pub const RETRY_DEADLINE_MARGIN_MS: u64 = 15_000;
 /// Epoch rebind spread window of a gateway, in milliseconds.
 pub const GATEWAY_REBIND_WINDOW_MS: u64 = 2_000;
 /// Epoch rebind spread window of a runtime with publisher listeners, in milliseconds.
@@ -65,9 +70,9 @@ pub fn full_jitter_backoff<R: Rng + ?Sized>(
 /// Draws the delay before an epoch rebind, in milliseconds.
 ///
 /// `min_remaining_ms` is the remaining lifetime of the earliest-ending
-/// carried consumer permit or publisher listener validity when the evidence
-/// of the epoch advance is accepted, or `None` when the client carries
-/// neither. The delay is uniform over `[0, bound]`, both ends included, where
+/// carried consumer permit, publisher listener validity or runtime lease
+/// (from the last heartbeat receipt) when the evidence of the epoch advance
+/// is accepted, or `None` when the client carries none of them. The delay is uniform over `[0, bound]`, both ends included, where
 /// `bound` is the role's [`RebindRole::window_ms`], lowered to
 /// `min_remaining_ms - REBIND_PERMIT_MARGIN_MS` and to zero when less remains.
 /// The clamp narrows the range instead of moving draws onto its end, so
@@ -83,6 +88,23 @@ pub fn epoch_rebind_delay<R: Rng + ?Sized>(
         window.min(remaining.saturating_sub(REBIND_PERMIT_MARGIN_MS))
     });
     uniform_inclusive(bound, rng)
+}
+
+/// Bounds a retry wait by the earliest deadline the retried request keeps alive.
+///
+/// Applies to every retry wait: a backoff draw, a `Retry-After` hint and a
+/// loop cap. `min_remaining_ms` is the remaining lifetime of the earliest
+/// carried deadline that depends on the request, directly or through the
+/// rebind it belongs to, or `None` when no future deadline depends on it.
+/// The wait ends no later than [`RETRY_DEADLINE_MARGIN_MS`] before that
+/// deadline, and is zero when less remains.
+#[must_use]
+pub const fn clamp_retry_wait(wait_ms: u64, min_remaining_ms: Option<u64>) -> u64 {
+    let Some(remaining) = min_remaining_ms else {
+        return wait_ms;
+    };
+    let bound = remaining.saturating_sub(RETRY_DEADLINE_MARGIN_MS);
+    if wait_ms < bound { wait_ms } else { bound }
 }
 
 /// Draws a uniform value in `[0, bound]` without modulo bias.
