@@ -22,9 +22,11 @@ allowed because 0.28.0 follows 0.27.0 on a new 0.x line.
 
 ## 2026-12-03 [fix]
 
-Correct the publication capture bound: one 20-second deadline covers the
-authority lease check, subscription registration, source renewal, session
-publication and baseline refresh, so registration counts toward it.
+Correct the publication capture bound. The 20-second deadline starts before
+registration, so registration counts toward it. On the early path it bounds
+the whole startup, including baseline refresh. In the base order it bounds the
+lease check and registration, source renewal consumes the time left for
+session publication, and baseline refresh is not bounded.
 
 ## 2026-12-03 [feature]
 
