@@ -63,6 +63,10 @@ lease results omit the incarnation field. `lease.acquire`, `listener.ready`
 and `lease.refresh` optionally carry a signed `max_lease_ms` of 120,000.
 Omission retains the legacy bytes and a 30,000 ms ceiling. See the
 [long Service lease contract](../../docs/spec/account/control.md#long-service-leases).
+With `service_lease_batch.v1` a `lease.acquire` may name 2 to 16 Services and
+is answered by `lease.results`, one consumer `lease.result` per Service in
+request order. See
+[batched consumer acquires](../../docs/spec/account/control.md#batched-consumer-acquires).
 The signed
 `publisher-not-ready` error for a current acquire indicates an authorized
 successor awaiting confirmation and calls for snapshot refresh. Only a
