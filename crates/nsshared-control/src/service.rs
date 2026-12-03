@@ -5,6 +5,7 @@
 mod contract;
 mod floor;
 mod floor_message;
+mod jitter;
 mod lease_batch;
 mod message;
 mod message_codec;
@@ -13,6 +14,11 @@ mod refusal;
 mod snapshot;
 
 pub use contract::*;
+pub use jitter::{
+    CONSUMER_REBIND_WINDOW_MS, GATEWAY_REBIND_WINDOW_MS, PUBLISHER_REBIND_WINDOW_MS,
+    REBIND_PERMIT_MARGIN_MS, RETRY_BACKOFF_BASE_MS, RebindRole, epoch_rebind_delay,
+    full_jitter_backoff,
+};
 pub use lease_batch::select_lease_batch;
 pub use message::*;
 pub use private_service_protocol::*;

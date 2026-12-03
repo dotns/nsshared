@@ -1,3 +1,17 @@
+## 2026-12-03 [feature]
+
+Add caller-side jitter so an authority restart does not bring every client
+back at once. `full_jitter_backoff` draws a reconnect or retry delay
+uniformly from `[0, min(cap, base * 2^attempt)]`, saturating at the cap, with
+a 1-second base (`RETRY_BACKOFF_BASE_MS`). `epoch_rebind_delay` draws the
+delay before an epoch rebind from the `RebindRole` window: 2 seconds for a
+gateway, 10 seconds for a publisher runtime and 30 seconds for a
+consumer-only runtime. It narrows the range so at least 45 seconds
+(`REBIND_PERMIT_MARGIN_MS`) remain on the earliest carried permit. Both take
+any `rand_core::Rng`, and `nsshared-control` now depends on `rand_core`. The
+spec section "Reconnect, retry and rebind jitter" states the client
+obligations. The API is additive, and no wire bytes change.
+
 ## 2026-12-03 [fix]
 
 Treat a signed `lease.results` reply with an undecodable item as `Unbatch`.
