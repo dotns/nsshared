@@ -112,6 +112,36 @@ fn signed_lease_reply_bounds() {
     check_vectors(|name| name.starts_with("lease-bound-reply-"));
 }
 
+/// An Unbatch refusal keeps the refusal its reply would otherwise get: an
+/// undecodable item, or a decoded reply above the ceiling (`bound`), for
+/// another Service, sequence or snapshot (`context`), or out of request order
+/// or with a repeated Service (`order`).
+fn check_unbatch_cause(
+    name: &str,
+    cause: Option<&str>,
+    result: &Result<UnaryReply, ServiceControlError>,
+) {
+    let Err(error) = result else {
+        assert_eq!(cause, None, "{name}");
+        return;
+    };
+    if error.lease_batch_action().is_none() {
+        assert_eq!(cause, None, "{name}");
+        return;
+    }
+    let matched = match (cause, error) {
+        (None, ServiceControlError::LeaseBatchItem(_)) => true,
+        (Some(cause), ServiceControlError::LeaseBatchReply(inner)) => matches!(
+            (cause, &**inner),
+            ("bound", ServiceControlError::LeaseBound)
+                | ("context", ServiceControlError::Context)
+                | ("order", ServiceControlError::Message(_))
+        ),
+        _ => false,
+    };
+    assert!(matched, "{name}: {cause:?} {error:?}");
+}
+
 fn check_vectors(select: impl Fn(&str) -> bool) {
     let vectors = nsshared_testkit::vectors!("account/control/service-control");
     for v in &vectors {
@@ -241,9 +271,14 @@ fn check_vectors(select: impl Fn(&str) -> bool) {
                     "{}: {result:?}",
                     v.name()
                 );
+                check_unbatch_cause(v.name(), v.opt("unbatch_cause"), &result);
                 if v.opt("over_bound") == Some("yes") {
+                    let refusal = match &result {
+                        Err(ServiceControlError::LeaseBatchReply(cause)) => Some(&**cause),
+                        other => other.as_ref().err(),
+                    };
                     assert!(
-                        matches!(result, Err(ServiceControlError::LeaseBound)),
+                        matches!(refusal, Some(ServiceControlError::LeaseBound)),
                         "{}",
                         v.name()
                     );
