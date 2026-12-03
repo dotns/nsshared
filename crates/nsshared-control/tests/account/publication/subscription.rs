@@ -4,6 +4,7 @@ use nsshared_control::{
     account::control::CONFIG_STREAM_PATH, account::control::EnvelopeDirection,
     account::control::EnvelopeExpectation, account::control::EnvelopePins,
     account::publication::PublicationSubscriptionRequest,
+    account::publication::SERVICE_REPLAY_EARLY_CAPABILITY,
 };
 use nsshared_identity::keys::IdentityKey;
 
@@ -84,6 +85,23 @@ fn publication_subscription_vectors() {
             }
         }
     }
+}
+
+#[test]
+fn service_replay_early_subscription_capability() {
+    assert_eq!(SERVICE_REPLAY_EARLY_CAPABILITY, "service_replay_early_v1");
+    let vectors = nsshared_testkit::vectors!("account/publication/subscription");
+    let vector = vectors
+        .iter()
+        .find(|v| v.name() == "service-replay-early")
+        .expect("early Service replay subscription vector");
+    let bytes = vector.hex("bytes");
+    let request = PublicationSubscriptionRequest::decode(&bytes).unwrap();
+    assert_eq!(
+        request.capabilities,
+        [SERVICE_REPLAY_EARLY_CAPABILITY, "snapshot_refresh_v1"]
+    );
+    assert_eq!(request.canonical().unwrap(), bytes);
 }
 
 #[test]

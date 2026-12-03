@@ -637,6 +637,30 @@ carrier. Refusals are typed by `publication::SnapshotRefreshError`: `Contract`,
 `Envelope`, `Source`, `Encoding`, `Signer`, `Recipient`, `Attempt`, `Scope`,
 `Binding` and `Stale`.
 
+### Early Service replay
+
+A subscriber opts in by listing `service_replay_early_v1`
+(`publication::SERVICE_REPLAY_EARLY_CAPABILITY`) in its signed subscription
+capabilities. The capability grants nothing. Existing Service event validation
+and application rules apply.
+
+An opted-in subscriber MUST apply valid `service.control.v1` events as they
+arrive on the shared stream, including before it accepts its first publication
+Snapshot. It MUST hold publication stream events until it accepts that Snapshot.
+
+The producer may hold the first `config.snapshot` poll for up to its session
+capture bound of 20 seconds plus registration time. The opted-in subscriber MUST
+budget for that duration or repeat the poll on the same subscription attempt
+after a timeout or a 503 session-capture refusal, without reconnecting.
+
+A producer that sees the capability MAY send the stream response and Service
+replay before publication capture completes. If it does so and capture fails,
+it MUST answer the first poll with the original refusal status (503 for a
+transient failure, 403 only for a genuine refusal). The producer keeps the base
+ordering when the subscriber omits the capability or the producer ignores it.
+In the base order, capture precedes the response and Service replay. The opted-in
+subscriber MUST tolerate both orders.
+
 ## Snapshot poll requests
 
 ### Operation and endpoint

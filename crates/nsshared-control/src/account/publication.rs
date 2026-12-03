@@ -38,5 +38,5 @@ pub use source_publication::{
 };
 pub use subscription::{
     MAX_SUBSCRIPTION_BYTES, MAX_SUBSCRIPTION_SCOPES, PublicationSubscriptionRequest,
-    SubscriptionScope,
+    SERVICE_REPLAY_EARLY_CAPABILITY, SubscriptionScope,
 };

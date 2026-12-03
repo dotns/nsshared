@@ -61,7 +61,7 @@
 
 > Historical Mesh task entries are retained as implementation records. Standalone Mesh removal is tracked in [SH-MESH-003](SH-MESH-003.md).
 
-> Updated: 2026-11-18
+> Updated: 2026-12-03
 
 ## Usage
 
@@ -286,3 +286,5 @@ Each task is a single line linking to its detail file. All detailed information 
 - [x] [**Allow gateway certificate refusal observations**](20261125-2255-certificate-refusal-observation.md) `P1`
 
 - [-] [**20261202-1446-r3-subnet-lan-dns-authority Define recipient-scoped R3 Subnet LAN DNS authority**](20261202-1446-r3-subnet-lan-dns-authority.md) `P0`
+
+- [x] [**Early Service replay capability**](20261203-0212-service-replay-early-capability.md)
