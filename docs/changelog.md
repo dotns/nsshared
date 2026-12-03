@@ -1,5 +1,28 @@
 ## 2026-12-03 [feature]
 
+Add `SNAPSHOT_REFRESH_ON_CHANGE_CAPABILITY` (`snapshot_refresh_on_change_v1`),
+a producer declaration in the signed `info.get` capability list. A producer
+that declares it sends a `config-snapshot-refresh.v1` refresh to every
+`snapshot_refresh_v1` subscription within 2 seconds after it commits a change
+to any Snapshot-channel key a poll of that scope would return. `node-l3`,
+which `policy-version` signals, and keys whose producer still owes the
+attempt its boot delivery are exempt. Against such a producer a subscriber may
+lengthen its periodic poll to a safety net, recommended 120 seconds, and still
+polls on refreshes, `policy-version`, readiness and capture retries. Without
+the declaration the v1 rules are unchanged.
+
+State in the long Service lease rules that consumer grants and the Ready
+route are bounded by the newest publisher deadline NSD committed, not by the
+last one the publisher acknowledged. After a lost `LeaseRefresh` reply or a
+publisher stop between commit and reply, they can stay Ready for up to one
+renewal interval past the publisher's own listener validity. No
+authorization is widened.
+
+The API is additive within the unreleased 0.28.0. No wire bytes or vectors
+change.
+
+## 2026-12-03 [feature]
+
 Add caller-side jitter so an authority restart does not bring every client
 back at once. `full_jitter_backoff` draws a reconnect or retry delay
 uniformly from `[0, min(cap, base * 2^attempt)]`, saturating at the cap, with

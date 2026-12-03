@@ -637,6 +637,33 @@ carrier. Refusals are typed by `publication::SnapshotRefreshError`: `Contract`,
 `Envelope`, `Source`, `Encoding`, `Signer`, `Recipient`, `Attempt`, `Scope`,
 `Binding` and `Stale`.
 
+**Refresh on change.** A producer may declare `snapshot_refresh_on_change_v1`
+(`publication::SNAPSHOT_REFRESH_ON_CHANGE_CAPABILITY`) in its signed `info.get`
+capability list ([control](control.md#information-exchange)). The declaration is
+a producer guarantee and, like every capability, grants nothing. For every
+subscription that declares `snapshot_refresh_v1`, a declaring producer sends a
+refresh for a requested scope within 2 seconds after it commits a change to any
+Snapshot-channel key that a `config.snapshot` poll of that scope would return.
+Two cases are exempt:
+
+- `node-l3`, whose changes the stream signals with `policy-version`;
+- keys whose producer still owes the attempt its boot delivery. The refresh the
+  producer sends once that delivery settles covers them.
+
+A subscription that does not declare `snapshot_refresh_v1` receives no refresh,
+whatever the producer declares.
+
+A subscriber that has authenticated the declaration in the signed `info.get`
+response of its current NSD endpoint may lengthen its periodic poll to a safety
+net, recommended 120 seconds. It must still poll on every accepted refresh,
+on every accepted `policy-version`, for readiness and for capture retries
+([Early Service replay](#early-service-replay)). Refreshes travel in order on
+the subscription stream, so a refresh is lost only with the stream, and a poll
+never outlives its stream. A reconnect starts a new attempt, whose first
+Snapshot is a full poll. The subscriber reads the declaration again after an
+endpoint, authority or epoch change. Without the declaration the rules above
+stand unchanged, and the subscriber keeps its existing poll period.
+
 ### Early Service replay
 
 A subscriber opts in by listing `service_replay_early_v1`
@@ -830,7 +857,7 @@ at `nsshared_control::account::domains` and operation names and limits at
 | `account::publication::snapshot_request_plain` | Refusal of plain snapshot responses |
 | `account::publication::snapshot_request_unknown` | Unknown snapshot kinds preserving known updates |
 | `account::publication::snapshot_pending_boundaries` | Pending request byte boundaries |
-| `account::publication::snapshot_refresh` | Snapshot refresh payloads, signed events and producer framing |
+| `account::publication::snapshot_refresh` | Snapshot refresh payloads, signed events, producer framing and the capability strings |
 | `account::publication::source_selection` | Source authority, source-bound publications and route receipts |
 | `account::publication::source_snapshot` | Refusal of stream-owned snapshot entries |
 

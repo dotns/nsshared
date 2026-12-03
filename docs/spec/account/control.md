@@ -428,7 +428,9 @@ version, auth_methods, capabilities]`.
 - Capabilities use the enrollment capability rules. Feature understanding maps to
   declared capability identifiers without creating grants. An NSD serving the
   shared receipt route includes `machine.registration_receipt.v2` in this
-  list.
+  list. An NSD that sends a Snapshot refresh on every change includes
+  `snapshot_refresh_on_change_v1`
+  ([publication](publication.md#snapshot-refresh-hints)).
 - The instance realm hint is instance-level display metadata, not tenant
   authority. Provider and version are informational metadata.
 - `discovery_bytes` retains the exact ordered endpoints and separate envelope and
@@ -1773,6 +1775,29 @@ batch item, with `ServiceControlError::LeaseBatchReply` boxing it
 ([invalid items](#batched-consumer-acquires)). This is an invalid success and supplies neither a fence nor an extension of an existing
 permit or readiness lease. The caller must still check current custody and
 session before applying the result.
+
+The publisher deadline that bounds consumer grants and keeps the route Ready
+is the newest deadline NSD has committed for the listener: the deadline of
+the grant NSD issued on the latest accepted `ListenerReady` or `LeaseRefresh`.
+It is not the last deadline the publisher acknowledged by accepting a reply.
+The publisher's retained deadline in
+[Authority restart and permit continuity](#authority-restart-and-permit-continuity)
+is the same committed deadline. After a lost `LeaseRefresh` reply, or a
+publisher stop between NSD's commit and the reply, the publisher keeps its
+earlier listener validity while NSD keeps the route Ready and can issue new
+consumer grants up to the committed deadline. The route and new consumer
+grants can therefore stay Ready for up to one publisher renewal interval past
+the publisher's own listener validity. This widens no authorization:
+
+- the publisher enforces its own listener validity and refuses flows past it;
+- usage is billed from carried traffic, not from issued grants;
+- every fence still acts at once, including withdrawal, a fencing refusal,
+  authorization loss, a custody change, an ownership conflict and explicit
+  stop.
+
+As under Stage 3, NSD does not cut consumer grants or the route early because
+a reply went unacknowledged, and gives no consumer grant more than the
+committed publisher deadline.
 
 Requests can proceed while a heartbeat receipt is pending, lost or delayed.
 Requests that omit the ceiling receive at most 30,000 ms even after runtime

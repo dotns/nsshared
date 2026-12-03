@@ -5,9 +5,10 @@ use nsshared_control::account::{
     control::CONFIG_SNAPSHOT_REFRESH_EVENT, control::EnvelopeDirection,
     control::EnvelopeExpectation, control::EnvelopePins,
     publication::MAX_SNAPSHOT_REFRESH_EVENT_BYTES, publication::PublicationSubscriptionRequest,
-    publication::SNAPSHOT_REFRESH_CAPABILITY, publication::SignedSourceBinding,
-    publication::SnapshotRefresh, publication::SnapshotRefreshError,
-    publication::SnapshotRefreshExpectation, publication::validate_snapshot_refresh_event,
+    publication::SNAPSHOT_REFRESH_CAPABILITY, publication::SNAPSHOT_REFRESH_ON_CHANGE_CAPABILITY,
+    publication::SignedSourceBinding, publication::SnapshotRefresh,
+    publication::SnapshotRefreshError, publication::SnapshotRefreshExpectation,
+    publication::validate_snapshot_refresh_event,
 };
 use nsshared_identity::keys::IdentityKey;
 
@@ -233,4 +234,16 @@ fn snapshot_refresh_event_data_round_trips_signed_carrier() {
     assert_eq!(CONFIG_SNAPSHOT_REFRESH, "config.snapshot.refresh");
     assert_eq!(CONFIG_SNAPSHOT_REFRESH_EVENT, "config-snapshot-refresh.v1");
     assert_eq!(SNAPSHOT_REFRESH_CAPABILITY, "snapshot_refresh_v1");
+}
+
+#[test]
+fn snapshot_refresh_on_change_capability_is_a_distinct_producer_declaration() {
+    assert_eq!(
+        SNAPSHOT_REFRESH_ON_CHANGE_CAPABILITY,
+        "snapshot_refresh_on_change_v1"
+    );
+    assert_ne!(
+        SNAPSHOT_REFRESH_ON_CHANGE_CAPABILITY,
+        SNAPSHOT_REFRESH_CAPABILITY
+    );
 }
