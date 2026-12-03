@@ -1,5 +1,20 @@
 ## 2026-12-03 [feature]
 
+Define `service_stream_attestation.v1` so a caller attests its committed
+runtime declaration once per bound stream. Long `LeaseAcquire`,
+`ListenerReady` and `LeaseRefresh` requests carry an optional signed
+`stream_attestation` reference with the long ceiling, and `node.heartbeat`
+carries it as an eighth item. NSD refuses a reference the stream cannot honor
+with `stream-not-attested` or `stream-attestation-stale`, or with the
+heartbeat-only `attestation_required` liveness refusal, all classified as
+`Retry`. Requests without a reference keep their bytes, and NSD keeps
+accepting the per-operation declaration pattern. `LeaseAcquire`, `ReadyProof`
+and `NodeHeartbeatRequest` gain a field, and the liveness refusal enums gain
+variants. Struct literals and exhaustive matches must be updated; this is
+allowed because 0.28.0 follows 0.27.0 on a new 0.x line.
+
+## 2026-12-03 [feature]
+
 Define the `service_replay_early_v1` subscription capability so Service replay
 can proceed while the producer captures the initial publication Snapshot.
 Require same-attempt Snapshot re-polling while the stream is open. Preserve the

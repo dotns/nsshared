@@ -11,7 +11,7 @@ use crate::{
     account::control::{
         BootstrapEnvelope, BootstrapError, EnvelopeDirection, EnvelopeExpectation, MembershipScope,
     },
-    service::Id,
+    service::{Id, StreamAttestationRef},
 };
 use nsshared_codec::{cbor::CborReader, cbor::CborWriter};
 use nsshared_identity::keys::IdentityKey;
@@ -68,17 +68,27 @@ pub struct NodeHeartbeatRequest {
     pub pair_transport: Option<PairTransportSnapshot>,
     /// Gateway measurements; omission supplies no measurement.
     pub gateway_rtt: Option<Vec<GatewayRttObservation>>,
+    /// Attestation of the bound stream carrying this heartbeat. `None` keeps the
+    /// per-operation declaration pattern and the four- or seven-item form.
+    pub stream_attestation: Option<StreamAttestationRef>,
 }
 impl NodeHeartbeatRequest {
-    /// Encodes bounded membership, fence and observations.
+    /// Encodes bounded membership, fence, observations and the optional stream attestation.
     /// # Errors
-    /// Refuses invalid runtime shape or heartbeat fields and oversized input.
+    /// Refuses invalid runtime shape, heartbeat fields or attestation and oversized input.
     pub fn canonical(&self) -> Result<Vec<u8>, AccountError> {
         let mut out = CborWriter::default();
-        let extended = self.udp_reachable.is_some()
+        let attested = self.stream_attestation.is_some();
+        let extended = attested
+            || self.udp_reachable.is_some()
             || self.pair_transport.is_some()
             || self.gateway_rtt.is_some();
-        out.array(if extended { 7 } else { 4 }).uint(1);
+        out.array(match (extended, attested) {
+            (_, true) => 8,
+            (true, false) => 7,
+            (false, false) => 4,
+        })
+        .uint(1);
         self.scope.write(&mut out);
         self.fence.write(&mut out)?;
         out.bytes(&self.heartbeat.canonical()?);
@@ -100,15 +110,29 @@ impl NodeHeartbeatRequest {
                 out.null();
             }
         }
+        if let Some(attestation) = self.stream_attestation {
+            require(attestation.bind_id != [0; 16] && attestation.declaration_seq > 0)?;
+            out.array(2)
+                .bytes(&attestation.bind_id)
+                .uint(attestation.declaration_seq);
+        }
         bounded(out.into_bytes())
     }
     /// Decodes the exact Node form, distinct from gateway heartbeat bytes.
     /// # Errors
     /// Refuses wrong arity, version, malformed fields and excessive bounds.
     pub fn decode(bytes: &[u8]) -> Result<Self, AccountError> {
-        // Canonical arrays of four and seven items have single-byte headers.
-        let extended = bytes.first() == Some(&0x87);
-        let mut input = reader(bytes, if extended { 7 } else { 4 })?;
+        // Canonical arrays of four, seven and eight items have single-byte headers.
+        let attested = bytes.first() == Some(&0x88);
+        let extended = attested || bytes.first() == Some(&0x87);
+        let mut input = reader(
+            bytes,
+            match (extended, attested) {
+                (_, true) => 8,
+                (true, false) => 7,
+                (false, false) => 4,
+            },
+        )?;
         let mut value = Self {
             scope: MembershipScope::read(&mut input)?,
             fence: NodeRuntimeFence::read(&mut input)?,
@@ -116,6 +140,7 @@ impl NodeHeartbeatRequest {
             udp_reachable: None,
             pair_transport: None,
             gateway_rtt: None,
+            stream_attestation: None,
         };
         if extended {
             if !input.take_null() {
@@ -127,8 +152,17 @@ impl NodeHeartbeatRequest {
             if !input.take_null() {
                 value.gateway_rtt = Some(read_rtt(&mut input)?);
             }
+            if attested {
+                // A null reference is refused: its canonical form has four or seven items.
+                input.array(2)?;
+                value.stream_attestation = Some(StreamAttestationRef {
+                    bind_id: input.fixed_bytes()?,
+                    declaration_seq: input.uint()?,
+                });
+            }
             require(
-                value.udp_reachable.is_some()
+                value.stream_attestation.is_some()
+                    || value.udp_reachable.is_some()
                     || value.pair_transport.is_some()
                     || value.gateway_rtt.is_some(),
             )?;
