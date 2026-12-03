@@ -2,9 +2,9 @@
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use ed25519_dalek::Signer as _;
 use nsshared_control::service::{
-    Grant, LeaseAcquire, MAX_LEASE_MS, Message, MessageBody, Protocols, PublisherIncarnation,
-    PublisherNotReady, PublisherState, Resource, Route, ServiceLeaseRef, ServiceRef, Snapshot,
-    SnapshotPush,
+    Grant, LeaseAcquire, LeaseBatchRefusalAction, MAX_LEASE_MS, Message, MessageBody, Protocols,
+    PublisherIncarnation, PublisherNotReady, PublisherState, Resource, Route, ServiceLeaseRef,
+    ServiceRef, Snapshot, SnapshotPush,
 };
 use nsshared_control::{
     account::control::BootstrapEnvelope, account::control::EnvelopeDirection,
@@ -232,6 +232,15 @@ fn check_vectors(select: impl Fn(&str) -> bool) {
                 let envelope = BootstrapEnvelope::decode(&bytes).unwrap();
                 let result = validate_unary_reply(&envelope, &expected, &pending);
                 assert_eq!(result.is_ok(), accepted, "{}: {result:?}", v.name());
+                assert_eq!(
+                    result
+                        .as_ref()
+                        .err()
+                        .and_then(ServiceControlError::lease_batch_action),
+                    (v.opt("unbatch") == Some("yes")).then_some(LeaseBatchRefusalAction::Unbatch),
+                    "{}: {result:?}",
+                    v.name()
+                );
                 if v.opt("over_bound") == Some("yes") {
                     assert!(
                         matches!(result, Err(ServiceControlError::LeaseBound)),

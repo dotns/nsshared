@@ -205,6 +205,16 @@ impl Envelope {
     /// # Errors
     /// Returns an error for invalid schema, shape, fields or CBOR.
     pub fn decode(input: &[u8]) -> Result<Self, ContractError> {
+        let message = Self::decode_header(input)?;
+        body::validate(&message)?;
+        Ok(message)
+    }
+
+    /// Decodes an exact envelope and checks its header, leaving the body unchecked.
+    ///
+    /// # Errors
+    /// Returns an error for invalid schema, shape, header fields or CBOR.
+    pub(super) fn decode_header(input: &[u8]) -> Result<Self, ContractError> {
         let value = decode_canonical(input)?;
         let map = exact_map(
             &value,
@@ -237,11 +247,16 @@ impl Envelope {
             session_seq: optional_uint(field(map, "session_seq")?)?,
             body: field(map, "body")?.clone(),
         };
-        message.validate()?;
+        message.validate_header()?;
         Ok(message)
     }
 
     pub(super) fn validate(&self) -> Result<(), ContractError> {
+        self.validate_header()?;
+        body::validate(self)
+    }
+
+    fn validate_header(&self) -> Result<(), ContractError> {
         let floor = matches!(self.kind.as_str(), "runtime.floor" | "runtime.floor.result");
         let bootstrap = matches!(
             self.kind.as_str(),
@@ -260,7 +275,7 @@ impl Envelope {
         {
             return Err(ContractError::InvalidField);
         }
-        body::validate(self)
+        Ok(())
     }
 
     pub(super) fn value(&self) -> Value {
@@ -278,6 +293,14 @@ impl Envelope {
             ("body", self.body.clone()),
         ])
     }
+}
+
+/// Checks one `lease.results` item as the full body check does.
+pub(super) fn validate_lease_results_item(
+    item: &Value,
+    envelope: &Envelope,
+) -> Result<(), ContractError> {
+    body::lease_result(item, envelope, true).map(|_| ())
 }
 
 /// A typed backend address, with DNS text already normalized by the producer.

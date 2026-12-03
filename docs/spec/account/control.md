@@ -1914,6 +1914,12 @@ and no rule depends on the consumer's own lifetime cap.
   fresh signed `info.get` re-enable batches. Reading `info.get` again for the
   same endpoint, authority and epoch does not, so a routed endpoint that
   advertises support wrongly costs at most one refused batch per epoch.
+- The capability version fixes the `lease.results` item form. An authority
+  that advertises `service_lease_batch.v1` MUST NOT send an item result code
+  or item field outside that version: `ok`, the M6 lease refusal codes and
+  `publisher-not-ready`. A new item code or field needs a new capability
+  version, which the caller opts into. A caller that receives an item it
+  cannot decode treats the reply as `Unbatch` (below).
 
 **Request.** A batch is a `LeaseAcquire` with 2 to 16 Services
 (`MAX_LEASE_BATCH`), each with a distinct `ServiceRef`. It keeps the existing
@@ -1955,6 +1961,34 @@ sends `ceil(N / 16)` batches; a larger bound would save little beyond that.
 
 A batch never receives a single `LeaseResult`, and a single-Service request
 never receives `lease.results`.
+
+**Undecodable items.** A whole-reply decoder refusal caused by one item is
+reported apart from the other refusals, because a retry cannot cure it. An
+item from a newer authority with an unknown code, or a malformed item, makes
+the whole reply fail to decode, and a caller that kept batching would send the
+same group again within the 30-second window and be refused again. Up to 16
+Services would stop renewing and lapse, where single-Service requests fence at
+most the one Service whose result cannot be read. So `validate_unary_reply`
+returns `ServiceControlError::LeaseBatchItem` when all of these hold:
+
+- the request is a batch, and the reply envelope is authenticated and
+  correlated as for any reply: pinned signer of the pending request, the
+  request's recipient and outer nonce;
+- the payload is canonical CBOR with a valid header of kind `lease.results`
+  whose NSD, Network, subject, request ID, runtime pair, epoch and session
+  equal the pending batch's;
+- the body is exactly `{results: [...]}` with one entry per requested Service;
+- at least one entry fails the item decoder on its own: an unknown result code,
+  an unknown or missing field, a value of the wrong type or range, or a
+  publisher, granted-refusal or request-level form.
+
+`ServiceControlError::lease_batch_action` maps `LeaseBatchItem` to `Unbatch`
+and every other error to `None`. A reply that fails any other check, such as
+a bad signature, another nonce or request ID, a different item count, another
+body shape or non-CBOR bytes, is not `Unbatch`. It carries no verdict and is
+handled as an unanswered request: batch support stays and the logical request
+is retried. A decoded reply that fails a later check, such as a wrong Service,
+order or ceiling, keeps its existing error.
 
 **Refusals.** One Service's refusal never fails the others.
 
@@ -1999,7 +2033,13 @@ never receives `lease.results`.
   - A definite unsigned refusal of the request has no lease effect, as
     before, and the caller also handles it as `Unbatch`. This means an HTTP
     4xx status from the carrier; an authority without batch support answers a
-    batch with HTTP 400. Only these statuses and the three signed codes above
+    batch with HTTP 400.
+  - A signed, correlated `lease.results` reply with an undecodable item gives
+    `Unbatch` through `ServiceControlError::lease_batch_action`
+    ([undecodable items](#batched-consumer-acquires)). The caller handles it
+    as for the three codes above: every permit keeps its original deadline
+    and each Service is sent again in its own single-Service request.
+  - Only these statuses, the three signed codes above and an undecodable item
     trigger `Unbatch`. A timeout, a transport error or an HTTP 5xx status
     leaves batch support in place. The caller retries that logical request
     unchanged, as for any unanswered request.
@@ -2233,7 +2273,8 @@ Kind 1 service floor values are in `crates/nsshared-control/src/account/families
 (`nsshared_control::account::edge`); M6 messages and `domain_digest` are at
 `nsshared_control::service`. That module also has the batched-acquire items:
 `LEASE_BATCH_CAPABILITY`, `MAX_LEASE_BATCH`, `LEASE_BATCH_WINDOW_MS`,
-`MessageBody::LeaseResults`, `classify_lease_batch_refusal`,
+`MessageBody::LeaseResults`, `classify_lease_batch_refusal`
+(with `ServiceControlError::lease_batch_action` for undecodable items),
 `LeaseBatchRefusalAction`, `LEASE_BATCH_REQUEST_CODES`,
 `is_lease_batch_request_code` and `select_lease_batch` (`service/lease_batch.rs`,
 tested by `service::lease_batch`).
@@ -2256,7 +2297,7 @@ without using Rust output as producer input.
 | `account::publication::source_selection` | `crates/nsshared-control/tests/vectors/account/publication/source-selection.vec` | Route command fence (`source_selection_fence`), pending registration, Equal and nodes/egress authentication in one Network including swapped-scope and swapped-realm refusal, exact clear target and source request namespace |
 | `account::control::node_l3_route_admission` | `crates/nsshared-control/tests/vectors/account/control/node-l3-route-admission.vec` | Mapped selection versus direct host permission |
 | `account::control::node_l3_status` | `crates/nsshared-control/tests/vectors/account/control/node-l3-status.vec` | Signed event digest bytes, canonical reports, exact receipts, replaced-source and same-version/different-event fencing, rejection, authenticated FetchFailed denial and complete-empty removal |
-| `account::control::service_control` | `crates/nsshared-control/tests/vectors/account/control/service-control.vec` | Exact bytes for two Networks (`contribution_network_sessions`), receipts, failures and bootstrap results, singleton leases, carried successor heads, reverse operations, encoding, bounds, cross-Network and stale-session refusals, stream attestation references and refusals, batched acquires and `lease.results` replies (`batched_lease_requests`, `batched_lease_replies`) |
+| `account::control::service_control` | `crates/nsshared-control/tests/vectors/account/control/service-control.vec` | Exact bytes for two Networks (`contribution_network_sessions`), receipts, failures and bootstrap results, singleton leases, carried successor heads, reverse operations, encoding, bounds, cross-Network and stale-session refusals, stream attestation references and refusals, batched acquires and `lease.results` replies, including which refused replies are `Unbatch` (`batched_lease_requests`, `batched_lease_replies`) |
 | `account::control::stream_attestation` | `crates/nsshared-control/tests/vectors/account/control/stream-attestation.vec`, `crates/nsshared-control/tests/vectors/account/control/service-control.vec`; Rust-only tables | Vectors: eight-item heartbeat bytes and refusals, `attestation_required` refusals and their correlation, references in lease requests. Rust-only tables (no wire item): the stream check matrix, the stream record and the bounded re-attestation and fallback rule |
 
 The route command fence sequence uses a labelled authority with the same full
