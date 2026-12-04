@@ -1,5 +1,49 @@
 ## 2026-12-04 [feature]
 
+Define `service_lease_renewal.v1` (`LEASE_RENEWAL_CAPABILITY`), so a runtime
+renews every long Service lease it holds in its `node.heartbeat` instead of
+sending `lease.acquire` and `LeaseRefresh` for them. `NodeHeartbeatRequest`
+gains a nine-item form whose last item is the renewal section
+`[renewal_seq, max_lease_ms, groups]`: one group per Network, Service session
+and applied snapshot, with held consumer leases `[service_lease_ref,
+grant_id]` and confirmed publisher listeners `[service_lease_ref,
+refresh_proof_digest, grant_id]`. The section has at most 64 groups, 256
+items per list and 1024 items in total, checked before allocation.
+`NodeHeartbeatResponse` gains a five-item form with one result per item in
+request order: `ok` with the renewed lifetime from the heartbeat's original
+anchor, `acquire`, `reproof` for a publisher, or a Service-specific lease
+refusal code (`RENEWAL_REFUSAL_CODES`, plus `publisher-not-ready` for a
+consumer) classified as in `lease.results`. Request-level codes such as
+`storage-unavailable`, `stale-epoch` or `unsupported-field` are not item
+codes. Each item result echoes its `ServiceRef`.
+`NodeHeartbeatResponse::receipt_for` correlates a receipt with its request.
+A receipt that lacks the result, or whose result is undecodable or does not
+match the section, gives `NodeHeartbeatReceipt::Unrenew`. `RenewalSupport`
+applies the `Unrenew` rule per endpoint, authority and epoch, as for
+`Unbatch`; any unsigned 4xx counts. `classify_renewal_item` classifies the
+items. A lease renews in the heartbeat while its last issued lifetime is
+over 30 seconds (`renews_in_heartbeat`). The safety net sends it to
+`lease.acquire` or `LeaseRefresh` once less than
+`min(60 s, issued - base_delay - 15 s)` remains
+(`renewal_safety_net_bound`, `renewal_safety_net_due`). That is 15 seconds
+after its renewal time at the earliest, and any applied renewal resets it.
+Grants that are short by design, such as those capped by a publisher's
+deadline, therefore never loop through the net.
+`renewal_heartbeat_at` moves a heartbeat that would be more than 2 seconds
+late for a due renewal, and the moved heartbeat replaces that timer slot.
+`ReadyProof::refresh_proof_digest` gives the publisher item digest, which
+names the latest refresh the authority accepted for the grant. The spec
+section "Lease renewal in the heartbeat" states the contract and its
+interaction with batched acquires, the deadline bound on retry waits, Stage 3
+carry, the publisher grant bound and once-per-stream attestation.
+`NodeHeartbeatRequest::lease_renewal` and
+`NodeHeartbeatResponse::lease_renewal` are new public fields, so struct
+literals of these types need them; 0.28.0 is a minor release over 0.27.0.
+The four-, seven- and eight-item heartbeat and four-item receipt bytes and
+vectors are unchanged.
+
+## 2026-12-04 [feature]
+
 Raise the relay per-Node DATA defaults. `budget::DATA_BYTES_PER_NODE` becomes
 12.5 MiB/s (13107200 bytes), burst 25 MiB (26214400 bytes), from 2 MiB/s,
 burst 4 MiB, and `budget::DATA_PACKETS_PER_NODE` becomes 10000 packets/s,

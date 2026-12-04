@@ -27,6 +27,7 @@ from nsvec.producers.control.account.control import reports as control_account_c
 from nsvec.producers.control.account.control import runtime_declaration as control_account_control_runtime_declaration
 from nsvec.producers.control.account.control import service_control as control_account_control_service_control
 from nsvec.producers.control.account.control import stream_attestation as control_account_control_stream_attestation
+from nsvec.producers.control.account.control import lease_renewal as control_account_control_lease_renewal
 from nsvec.producers.control.account.edge import anonymous as control_account_edge_anonymous
 from nsvec.producers.control.account.edge import auth as control_account_edge_auth
 from nsvec.producers.control.account.edge import floor_text as control_account_edge_floor_text
@@ -97,6 +98,7 @@ PRODUCERS = [
     control_account_control_runtime_declaration,
     control_account_control_service_control,
     control_account_control_stream_attestation,
+    control_account_control_lease_renewal,
     control_account_edge_anonymous,
     control_account_edge_auth,
     control_account_edge_floor_text,
