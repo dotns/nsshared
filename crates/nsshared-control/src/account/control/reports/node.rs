@@ -1,7 +1,7 @@
 //! Ordinary Node liveness contracts and persisted-context validation.
 use super::{
     ControlReportOperation, FencedGatewayReportRequest, GatewayRttObservation, HeartbeatRequest,
-    HeartbeatResponse, NodePostureRequest, PairTransportSnapshot,
+    HeartbeatResponse, LeaseRenewal, NodePostureRequest, PairTransportSnapshot, RenewalResult,
     node_observations::{read_rtt, write_rtt},
 };
 use crate::{
@@ -71,22 +71,30 @@ pub struct NodeHeartbeatRequest {
     /// Attestation of the bound stream carrying this heartbeat. `None` keeps the
     /// per-operation declaration pattern and the four- or seven-item form.
     pub stream_attestation: Option<StreamAttestationRef>,
+    /// Held long Service leases renewed by this heartbeat
+    /// (`service_lease_renewal.v1`). `Some` selects the nine-item form, in
+    /// which the observations and the stream attestation may each be null.
+    pub lease_renewal: Option<LeaseRenewal>,
 }
 impl NodeHeartbeatRequest {
-    /// Encodes bounded membership, fence, observations and the optional stream attestation.
+    /// Encodes bounded membership, fence, observations, the optional stream
+    /// attestation and the optional renewal section.
     /// # Errors
-    /// Refuses invalid runtime shape, heartbeat fields or attestation and oversized input.
+    /// Refuses invalid runtime shape, heartbeat fields, attestation or renewal
+    /// section and oversized input.
     pub fn canonical(&self) -> Result<Vec<u8>, AccountError> {
         let mut out = CborWriter::default();
-        let attested = self.stream_attestation.is_some();
+        let renewing = self.lease_renewal.is_some();
+        let attested = renewing || self.stream_attestation.is_some();
         let extended = attested
             || self.udp_reachable.is_some()
             || self.pair_transport.is_some()
             || self.gateway_rtt.is_some();
-        out.array(match (extended, attested) {
-            (_, true) => 8,
-            (true, false) => 7,
-            (false, false) => 4,
+        out.array(match (extended, attested, renewing) {
+            (_, _, true) => 9,
+            (_, true, false) => 8,
+            (true, false, false) => 7,
+            (false, false, false) => 4,
         })
         .uint(1);
         self.scope.write(&mut out);
@@ -115,6 +123,11 @@ impl NodeHeartbeatRequest {
             out.array(2)
                 .bytes(&attestation.bind_id)
                 .uint(attestation.declaration_seq);
+        } else if renewing {
+            out.null();
+        }
+        if let Some(renewal) = &self.lease_renewal {
+            renewal.write(&mut out, &self.scope.nsd_id)?;
         }
         bounded(out.into_bytes())
     }
@@ -122,15 +135,17 @@ impl NodeHeartbeatRequest {
     /// # Errors
     /// Refuses wrong arity, version, malformed fields and excessive bounds.
     pub fn decode(bytes: &[u8]) -> Result<Self, AccountError> {
-        // Canonical arrays of four, seven and eight items have single-byte headers.
-        let attested = bytes.first() == Some(&0x88);
+        // Canonical arrays of four, seven, eight and nine items have single-byte headers.
+        let renewing = bytes.first() == Some(&0x89);
+        let attested = renewing || bytes.first() == Some(&0x88);
         let extended = attested || bytes.first() == Some(&0x87);
         let mut input = reader(
             bytes,
-            match (extended, attested) {
-                (_, true) => 8,
-                (true, false) => 7,
-                (false, false) => 4,
+            match (extended, attested, renewing) {
+                (_, _, true) => 9,
+                (_, true, false) => 8,
+                (true, false, false) => 7,
+                (false, false, false) => 4,
             },
         )?;
         let mut value = Self {
@@ -141,6 +156,7 @@ impl NodeHeartbeatRequest {
             pair_transport: None,
             gateway_rtt: None,
             stream_attestation: None,
+            lease_renewal: None,
         };
         if extended {
             if !input.take_null() {
@@ -152,16 +168,23 @@ impl NodeHeartbeatRequest {
             if !input.take_null() {
                 value.gateway_rtt = Some(read_rtt(&mut input)?);
             }
-            if attested {
-                // A null reference is refused: its canonical form has four or seven items.
+            // A null reference is refused in the eight-item form: its
+            // canonical form has four or seven items. The nine-item form
+            // allows it.
+            if attested && !(renewing && input.take_null()) {
                 input.array(2)?;
                 value.stream_attestation = Some(StreamAttestationRef {
                     bind_id: input.fixed_bytes()?,
                     declaration_seq: input.uint()?,
                 });
             }
+            if renewing {
+                // A null section is refused: its canonical form has at most eight items.
+                value.lease_renewal = Some(LeaseRenewal::read(&mut input, &value.scope.nsd_id)?);
+            }
             require(
-                value.stream_attestation.is_some()
+                value.lease_renewal.is_some()
+                    || value.stream_attestation.is_some()
                     || value.udp_reachable.is_some()
                     || value.pair_transport.is_some()
                     || value.gateway_rtt.is_some(),
@@ -182,41 +205,135 @@ pub struct NodeHeartbeatResponse {
     pub fence: NodeRuntimeFence,
     /// Exact request receipt and endpoint-supported features; empty withdraws optional reporting.
     pub heartbeat: HeartbeatResponse,
+    /// Result of the request's renewal section. `Some` exactly when the request
+    /// carried one, and selects the five-item form.
+    pub lease_renewal: Option<RenewalResult>,
 }
+
+/// A Node heartbeat receipt checked against its retained request
+/// ([`NodeHeartbeatResponse::receipt_for`]).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum NodeHeartbeatReceipt {
+    /// A valid receipt. Apply the heartbeat and, when the request carried a
+    /// renewal section, each item of the renewal result.
+    Accepted(NodeHeartbeatResponse),
+    /// The receipt matches the pending heartbeat's membership, runtime fence and
+    /// request ID, but the request carried a renewal section and the receipt
+    /// lacks its result, or the result does not decode or does not match the
+    /// section. Apply `Unrenew`. The receipt has no other effect: the
+    /// heartbeat stays unanswered and every permit keeps its deadline.
+    Unrenew,
+}
+
 impl NodeHeartbeatResponse {
     /// Encodes the bounded receipt.
     /// # Errors
-    /// Refuses invalid runtime shape, features or bounds.
+    /// Refuses invalid runtime shape, features, renewal result or bounds.
     pub fn canonical(&self) -> Result<Vec<u8>, AccountError> {
         let mut out = CborWriter::default();
-        out.array(4).uint(1);
+        out.array(if self.lease_renewal.is_some() { 5 } else { 4 })
+            .uint(1);
         self.scope.write(&mut out);
         self.fence.write(&mut out)?;
         out.bytes(&self.heartbeat.canonical()?);
+        if let Some(result) = &self.lease_renewal {
+            result.write(&mut out)?;
+        }
         bounded(out.into_bytes())
     }
     /// Decodes the exact Node receipt.
     /// # Errors
     /// Refuses malformed, noncanonical or oversized values.
     pub fn decode(bytes: &[u8]) -> Result<Self, AccountError> {
-        let mut input = reader(bytes, 4)?;
+        let (mut value, rest) = Self::decode_receipt(bytes)?;
+        if let Some(rest) = rest {
+            value.lease_renewal = Some(Self::decode_result(rest)?);
+        }
+        value.canonical()?;
+        Ok(value)
+    }
+    /// Decodes the four receipt items, and returns the bytes of a fifth item
+    /// undecoded.
+    fn decode_receipt(bytes: &[u8]) -> Result<(Self, Option<&[u8]>), AccountError> {
+        // Canonical arrays of four and five items have single-byte headers.
+        let renewed = bytes.first() == Some(&0x85);
+        let mut input = reader(bytes, if renewed { 5 } else { 4 })?;
         let value = Self {
             scope: MembershipScope::read(&mut input)?,
             fence: NodeRuntimeFence::read(&mut input)?,
             heartbeat: HeartbeatResponse::decode(input.bytes_up_to(MAX_BYTES)?)?,
+            lease_renewal: None,
         };
+        if renewed {
+            let rest = bytes
+                .get(input.consumed().len()..)
+                .ok_or(AccountError::Field)?;
+            return Ok((value, Some(rest)));
+        }
         input.finish()?;
-        value.canonical()?;
-        Ok(value)
+        Ok((value, None))
     }
-    /// Correlates a receipt with its retained request, without renewing a lease.
+    fn decode_result(bytes: &[u8]) -> Result<RenewalResult, AccountError> {
+        // A null result is refused: its canonical form has four items.
+        let mut input = CborReader::new(bytes, MAX_BYTES)?;
+        let result = RenewalResult::read(&mut input)?;
+        input.finish()?;
+        Ok(result)
+    }
+    /// Correlates a receipt with its retained request.
+    ///
+    /// Compares membership, runtime fence and request ID. A request with a
+    /// renewal section needs a matching renewal result
+    /// ([`RenewalResult::validate_for`]); a request without one needs none.
     /// # Errors
-    /// Refuses any scope, runtime or request identifier difference.
+    /// Refuses any scope, runtime, request identifier or renewal difference.
     pub fn validate_for(&self, pending: &NodeHeartbeatRequest) -> Result<(), AccountError> {
+        self.validate_heartbeat_for(pending)?;
+        match (&pending.lease_renewal, &self.lease_renewal) {
+            (None, None) => Ok(()),
+            (Some(section), Some(result)) => result.validate_for(section),
+            _ => Err(AccountError::Field),
+        }
+    }
+    fn validate_heartbeat_for(&self, pending: &NodeHeartbeatRequest) -> Result<(), AccountError> {
         self.canonical()?;
         pending.canonical()?;
         require(self.scope == pending.scope && self.fence == pending.fence)?;
         self.heartbeat.validate_for(&pending.heartbeat)
+    }
+    /// Decodes the payload of an authenticated heartbeat response and checks it
+    /// against the retained request, applying the `Unrenew` rule.
+    ///
+    /// The membership, runtime fence, request ID and features must decode and
+    /// match first. Then, for a request with a renewal section, a receipt
+    /// without a result, or with a result that does not decode or does not
+    /// match the section, gives [`NodeHeartbeatReceipt::Unrenew`]. A request
+    /// without a section takes only the four-item receipt.
+    /// # Errors
+    /// Refuses a receipt whose four receipt items are malformed or do not
+    /// match, and a renewal result for a request without a section. Such a
+    /// reply has no effect and leaves renewal support unchanged.
+    pub fn receipt_for(
+        bytes: &[u8],
+        pending: &NodeHeartbeatRequest,
+    ) -> Result<NodeHeartbeatReceipt, AccountError> {
+        let (mut receipt, rest) = Self::decode_receipt(bytes)?;
+        receipt.validate_heartbeat_for(pending)?;
+        match (&pending.lease_renewal, rest) {
+            (None, None) => Ok(NodeHeartbeatReceipt::Accepted(receipt)),
+            (None, Some(_)) => Err(AccountError::Field),
+            (Some(_), None) => Ok(NodeHeartbeatReceipt::Unrenew),
+            (Some(section), Some(rest)) => {
+                let Ok(result) = Self::decode_result(rest) else {
+                    return Ok(NodeHeartbeatReceipt::Unrenew);
+                };
+                if result.validate_for(section).is_err() {
+                    return Ok(NodeHeartbeatReceipt::Unrenew);
+                }
+                receipt.lease_renewal = Some(result);
+                Ok(NodeHeartbeatReceipt::Accepted(receipt))
+            }
+        }
     }
 }
 

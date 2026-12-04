@@ -3,6 +3,7 @@
 mod bootstrap_origins;
 mod envelope;
 mod exchange;
+mod lease_renewal;
 mod node_l3_route_admission;
 mod node_l3_status;
 mod registration_receipt;

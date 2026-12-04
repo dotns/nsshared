@@ -14,6 +14,23 @@ use super::message::{
 };
 use super::snapshot::{PublisherIncarnation, Snapshot, proposal_from_value, proposal_value};
 use nsshared_codec::cbor::value::{Value, encode_canonical};
+use sha2::{Digest as _, Sha256};
+
+impl ReadyProof {
+    /// Returns the `refresh_proof_digest` of a publisher renewal item: the
+    /// SHA-256 of this proof's canonical `lease.refresh` body.
+    ///
+    /// A publisher names the proof of the `LeaseRefresh` that confirmed the
+    /// grant it renews. It renews the listener in a heartbeat only while its
+    /// current proof facts are that proof's.
+    ///
+    /// # Errors
+    /// Returns an error for an invalid stream attestation reference or CBOR bounds.
+    pub fn refresh_proof_digest(&self) -> Result<super::contract::Digest, ContractError> {
+        let encoded = encode_canonical(&ready_value(self)?)?;
+        Ok(Sha256::digest(&encoded).into())
+    }
+}
 
 impl Message {
     /// Encodes an exact schema-1 message. The body variant fixes the wire kind.

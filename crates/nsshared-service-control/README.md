@@ -67,6 +67,10 @@ With `service_lease_batch.v1` a `lease.acquire` may name 2 to 16 Services and
 is answered by `lease.results`, one consumer `lease.result` per Service in
 request order. See
 [batched consumer acquires](../../docs/spec/account/control.md#batched-consumer-acquires).
+With `service_lease_renewal.v1` a runtime renews its held long leases in the
+nine-item `node.heartbeat` instead, and `lease.acquire` stays the issuance
+path. See
+[lease renewal in the heartbeat](../../docs/spec/account/control.md#lease-renewal-in-the-heartbeat).
 The signed
 `publisher-not-ready` error for a current acquire indicates an authorized
 successor awaiting confirmation and calls for snapshot refresh. Only a
