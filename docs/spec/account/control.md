@@ -572,6 +572,9 @@ omission; an all-null extension is refused because the four-item form is its
 unique canonical encoding. Existing four-item vectors remain byte-identical.
 A heartbeat that names a stream attestation uses the eight-item form defined in
 [Once-per-stream runtime attestation](#once-per-stream-runtime-attestation).
+A heartbeat that renews long Service leases uses the nine-item form, and its
+receipt the five-item form, defined in
+[Lease renewal in the heartbeat](#lease-renewal-in-the-heartbeat).
 `NodeHeartbeatResponse` is
 `[1, membership_scope, runtime_fence, heartbeat_response_bytes]`.
 The nested bytes are the canonical `HeartbeatRequest` and `HeartbeatResponse`
@@ -691,7 +694,9 @@ A caller discards pending heartbeat receipts when it starts a real rebind or
 a replacement capability declaration, even if the runtime fence bytes are
 identical. It also discards a receipt superseded by a later applied heartbeat.
 Only a receipt that passes these checks advances the local deadline. The
-heartbeat acknowledgement describes only its own renewal.
+heartbeat acknowledgement describes only its own renewal. A receipt of a
+heartbeat with a [renewal section](#lease-renewal-in-the-heartbeat) also
+renews the Services it names, and only after `receipt_for` accepts it.
 
 A signed Node liveness refusal that fails to decode is a protocol failure.
 Existing presence and lease deadlines still apply. See
@@ -1411,7 +1416,9 @@ For a decoded, authenticated and correlated M6 lease operation refusal,
 pass the exact code to `nsshared_control::service::classify_lease_refusal`.
 For a [batched acquire](#batched-consumer-acquires), classify each item's code
 this way for its Service alone, and classify a request-level Error with
-`classify_lease_batch_refusal`.
+`classify_lease_batch_refusal`. For an item of a
+[heartbeat renewal](#lease-renewal-in-the-heartbeat), `classify_renewal_item`
+applies this classification to a refusal code, for its Service alone.
 This includes a decoded Error or negative lease result where defined. For
 either form of `publisher-not-ready`, pass `PUBLISHER_NOT_READY`.
 
@@ -1857,6 +1864,8 @@ of 27–30 seconds when `base_delay` reaches the cap.
 A successful lease of 30 seconds or less keeps the existing renewal cadence,
 with caps of 10 seconds for Node consumers and 5 seconds for Node publishers and
 gateways. Renewal scheduling leaves the lease deadline unchanged.
+Under [heartbeat renewal](#lease-renewal-in-the-heartbeat) the same renewal
+times decide when a heartbeat carries a renewal section.
 
 The [permit continuity rules](#authority-restart-and-permit-continuity)
 also apply to long leases carried across an authority epoch advance.
@@ -1937,7 +1946,9 @@ with `stream_attestation = [bind_id, declaration_seq]`
   observation positions keep their meaning and may each be null. A null
   eighth item is refused, because the four- and seven-item forms are the
   canonical encodings without a reference. Existing four- and seven-item
-  vectors remain byte-identical.
+  vectors remain byte-identical. The nine-item form of
+  [Lease renewal in the heartbeat](#lease-renewal-in-the-heartbeat) keeps the
+  reference in this position, where it may be null.
 
 A logical retry keeps the exact signed body, including its reference.
 
@@ -2277,6 +2288,265 @@ for the whole logical request.
 Each carries a full per-listener proof, and a Node publishes far fewer
 Services than it consumes. The measured load comes from consumer acquires.
 
+### Lease renewal in the heartbeat
+
+`service_lease_renewal.v1` (`LEASE_RENEWAL_CAPABILITY`) lets a runtime renew
+every long Service lease it holds in its `node.heartbeat`, instead of sending
+`lease.acquire` and `LeaseRefresh` requests for them. Leases stay per Service:
+each keeps its own grant, deadline, refusal and fencing. `lease.acquire` stays
+the issuance path. A renewal only extends a grant the caller already holds, so
+openings, new grants and every item the authority cannot renew in place still
+use it.
+
+**Negotiation.** The capability follows the
+[batch rules](#batched-consumer-acquires).
+
+- The authority advertises it in its signed `info.get` capability list only
+  while it decodes and answers renewal sections.
+- A routed endpoint withholds it until every authority process that can
+  receive the caller's heartbeats supports them.
+- The caller verifies it for the current endpoint, authority and epoch.
+- Renewal is defined for long leases only. The caller attaches a section only
+  while it has also verified `service_lease_long.v1` and
+  `service_runtime_bind.v2` and holds an accepted v2 declaration with long
+  admission. `RenewalSupport::verified` and `RenewalSupport::enabled` apply
+  these conditions.
+- The capability version fixes the item codes and item form below. An
+  authority that advertises `service_lease_renewal.v1` MUST NOT send another
+  item code or field. A new one needs a new capability version.
+
+**Request.** A heartbeat with a renewal section is the nine-item
+`NodeHeartbeatRequest`:
+
+```text
+[1, membership_scope, runtime_fence, heartbeat_request_bytes,
+ udp_reachable, pair_transport, gateway_rtt, stream_attestation,
+ lease_renewal]
+```
+
+Items 5 to 8 keep their meaning and may each be null in this form. A null
+ninth item is refused, so the four-, seven- and eight-item forms stay the
+unique encodings without renewal, and their vectors stay byte-identical.
+
+| Value | Canonical form | Rules |
+| --- | --- | --- |
+| `lease_renewal` (`LeaseRenewal`) | `[renewal_seq, max_lease_ms, groups]` | `renewal_seq` is a positive u64, persisted per runtime and strictly increasing. `max_lease_ms` is exactly 120,000. `groups` has 1 to 64 entries (`MAX_RENEWAL_GROUPS`), strictly ordered by `network_id`. |
+| group (`RenewalGroup`) | `[network_id_16, session_seq, snapshot_revision, snapshot_digest_32, consumers, publishers]` | One Network, its current Service session and its applied snapshot: the same sharing unit as a batch. `session_seq` and `snapshot_revision` are positive. A group has at least one item. |
+| consumer item (`RenewalItem`) | `[service_lease_ref, grant_id_16]` | A held consumer lease. `grant_id` is the nonzero held grant. |
+| publisher item (`PublisherRenewalItem`) | `[service_lease_ref, refresh_proof_digest_32, grant_id_16]` | A confirmed listener. `grant_id` is the nonzero confirmed grant. |
+| `service_lease_ref` | `[service_ref, listener_revision, intent_digest_32]` | The fields of a `lease.acquire` Service entry. `service_ref` is the canonical M6 `ServiceRef` bytes, as in other account tuples. Its NSD is the heartbeat's NSD and its Network is the group's. `listener_revision` is positive. |
+
+- `consumers` and `publishers` each have 0 to 256 items
+  (`MAX_RENEWAL_GROUP_ITEMS`), strictly ordered by `ServiceRef`.
+- A section has at most 1024 items in total (`MAX_RENEWAL_ITEMS`). The decoder
+  checks each list's count against the remaining total before it allocates.
+  A full section is about 110 KiB, well under the 1 MiB ceiling.
+- A gateway sends one group per contribution Network on its home runtime's
+  heartbeat. A Node sends one group for its Network.
+- `refresh_proof_digest` is `ReadyProof::refresh_proof_digest`: the SHA-256 of
+  the canonical `lease.refresh` body of the `LeaseRefresh` that confirmed
+  `grant_id`. It binds the listener, its installation and the applied
+  snapshot without repeating them. A publisher renews a listener in the
+  heartbeat only while its current proof facts are those of that proof.
+  Otherwise it sends `LeaseRefresh`.
+
+**Reply.** A receipt of a heartbeat with a section is the five-item
+`NodeHeartbeatResponse`:
+
+```text
+[1, membership_scope, runtime_fence, heartbeat_response_bytes,
+ lease_renewal_result]
+```
+
+The fifth item is present if and only if the request had a section. A null
+fifth item is refused.
+
+| Value | Canonical form | Rules |
+| --- | --- | --- |
+| `lease_renewal_result` (`RenewalResult`) | `[renewal_seq, groups]` | `renewal_seq` echoes the section's. One result group per request group, in order. |
+| result group (`RenewalGroupResult`) | `[network_id_16, consumers, publishers]` | Echoes the group's Network. One result per request item, in order, in the same list. |
+| item result (`RenewalItemResult`) | `[service_ref, code, remaining_ms, grant_id_or_null, publisher_incarnation_or_null]` | `service_ref` echoes the item's, as canonical M6 bytes. `publisher_incarnation` is `[runtime_id_16, generation]` with a nonzero ID and a positive generation. |
+
+The item result echoes its `service_ref`, so the caller can check the Service
+of every item, not only its position. `code` (`RenewalCode`) is one of:
+
+| Code | Lists | Fields | Meaning |
+| --- | --- | --- | --- |
+| `ok` | both | `remaining_ms` 1 to 120,000; `grant_id` the held grant; for a consumer the publisher incarnation, for a publisher null | Renewed. The deadline is the heartbeat's **original request anchor** plus `remaining_ms`. |
+| `acquire` | both | `remaining_ms` 0, both others null | The authority cannot renew the item in place: it holds no current entry, for example on the first renewal after an authority restart, or the outcome needs a writer, such as a carried successor head, a new publisher incarnation or session ownership stamping. |
+| `reproof` | publisher | `remaining_ms` 0, both others null | The listener needs a `LeaseRefresh` now. |
+| An M6 lease refusal code of a typed `lease.result` | both | `remaining_ms` 0, both others null | Refused, as the same code in a `lease.results` item. |
+| `publisher-not-ready` | consumer | `remaining_ms` 0, both others null | The bare refusal. A renewal never carries a successor head. |
+
+The stream attestation codes are not item codes. Neither are other codes,
+including unknown ones.
+
+**Validation.** `NodeHeartbeatResponse::receipt_for(bytes, pending)` decodes
+the payload of an authenticated response and checks it against the retained
+request in two steps.
+
+1. The membership, runtime fence, request ID and features must decode and
+   match the pending heartbeat, as for every heartbeat receipt. A failure, or
+   a renewal result answering a request without a section, refuses the reply
+   (`Err`). It is an unanswered heartbeat: no lease effect, and renewal
+   support stays.
+2. For a request with a section, the result must be present, decode and match
+   the section (`RenewalResult::validate_for`). It checks:
+   - `renewal_seq`, and the count, order and Network of every group;
+   - the count, order and `ServiceRef` of every item, in its own list;
+   - that each `remaining_ms` is at most the section's ceiling;
+   - that an `ok` item names the held grant, and that the code and fields
+     follow the table above.
+
+   A result that is missing, undecodable or wrong gives
+   `NodeHeartbeatReceipt::Unrenew`. A valid one gives
+   `NodeHeartbeatReceipt::Accepted`.
+
+A reply that gives `Unrenew` is still refused as a whole: the heartbeat stays
+unanswered, and the receipt renews neither the runtime nor any item. The
+caller MUST NOT accept the other items of a result shown to be wrong, as for
+[invalid batch items](#batched-consumer-acquires).
+`NodeHeartbeatResponse::validate_for` applies the same checks and refuses on
+any failure.
+
+**Applying results.** For each item of an accepted result the caller applies
+`classify_renewal_item(code)`:
+
+| Code | `RenewalAction` | Caller step |
+| --- | --- | --- |
+| `ok` | `Renewed` | Set the deadline from the heartbeat's anchor and the item's `remaining_ms`, keeping the later of the current and the new deadline. |
+| `acquire` | `Acquire` | Keep the permit or listener validity at its current deadline. Send the Service in the next `lease.acquire` now; send a publisher listener in a `LeaseRefresh`. |
+| `reproof` | `Reproof` | Keep the listener validity. Send its `LeaseRefresh` now. |
+| refusal code | `Refused(action)` | Apply `classify_lease_refusal(code)` to that Service only. |
+
+- The anchor is taken before the first transmit of the heartbeat. A logical
+  retry keeps it.
+- Before it applies an `ok` item, the caller checks the item as for a single
+  `lease.result`. For a consumer it verifies the publisher incarnation
+  against the current applied snapshot. It checks that custody and the
+  group's session are current, and that the Service still holds the grant
+  that the item names. If the Service has a newer grant, for example from a
+  `lease.acquire` sent after the heartbeat, the item is ignored.
+- A refused item affects its own Service only. For example, `stale-snapshot`,
+  `stale-proposal` and `lease-expired` fence that Service. The other Services
+  of the group and of the heartbeat keep their own results. As in
+  `LEASE_BATCH_REQUEST_CODES`, a Service-specific code never answers more
+  than its own item. When the group's session is not current, the authority
+  answers each item of the group with `stale-session`, and each is classified
+  as `RebindIfAttributable` as today.
+- **Request-level outcomes are the heartbeat's own.** A signed Node liveness
+  refusal (`runtime_rebind_required`, `runtime_conflict`, `authority_revoked`
+  or `attestation_required`) answers the whole heartbeat. It is classified as
+  today, and renews no item. Timeouts, transport errors and HTTP 5xx leave
+  every deadline in place, and the heartbeat is retried unchanged.
+
+**Idempotency.** A heartbeat retry keeps its exact bytes, request ID,
+`renewal_seq` and anchor, with a fresh outer nonce. Applying a renewal keeps the
+later of the current and the new deadline, so a late or duplicated receipt
+cannot shorten a lease. A receipt superseded by a later applied heartbeat is
+discarded, by the existing
+[heartbeat receipt rule](#service-runtime-liveness). A new logical heartbeat
+takes a new request ID and a higher `renewal_seq`.
+
+**Fallback (`Unrenew`).** The caller applies `Unrenew`
+(`RenewalSupport::unrenew`) when one of these happens:
+
+- an unsigned HTTP 4xx answers a nine-item heartbeat (an authority without
+  renewal support answers 400);
+- `receipt_for` returns `Unrenew`: a signed, correlated receipt lacks the
+  result item, or its result is undecodable or does not match the section.
+
+On `Unrenew` the caller withdraws renewal support for the endpoint, keeps
+every permit and listener validity at its deadline, and renews by
+`lease.acquire` and `LeaseRefresh` again. Renewal comes back only after the
+endpoint, authority or epoch changes, through a fresh signed `info.get`.
+Reading `info.get` again for the same endpoint, authority and epoch does not
+restore it. Timeouts, transport errors and HTTP 5xx keep renewal support. A
+receipt refused at step 1 above keeps it too, so a forged or misrouted reply
+cannot withdraw it. `Unrenew` grants nothing, extends no permit and fences no
+Service. The safety net below bounds the cost of any lost renewal.
+
+**Safety net (normative).** If a Service has not been renewed by any path and
+fewer than 60 seconds (`RENEWAL_SAFETY_NET_MS`) remain on its permit or
+listener validity, the caller sends it in a `lease.acquire` now, or its
+listener in a `LeaseRefresh`, whatever the renewal state
+(`renewal_safety_net_due`). A lost heartbeat therefore degrades to the
+acquire path, not to an expiry.
+
+**Scheduling (normative).**
+
+- Each held long lease keeps its renewal time under the schedule in
+  [Long Service leases](#long-service-leases).
+- The caller attaches the section to the first heartbeat sent at or after
+  the earliest renewal time of the runtime's held long leases. The section
+  renews **every** held long lease of the runtime, so after one cycle all of
+  them share one renewal time, as `select_lease_batch` achieves for batches.
+  A lease issued shortly before is renewed early once. Renewing early never
+  shortens a lease, because each deadline follows from that heartbeat's own
+  anchor.
+- The heartbeat cadence stays 10 seconds (`RUNTIME_HEARTBEAT_MS`). When the
+  heartbeat timer would be more than 2 seconds
+  (`RENEWAL_HEARTBEAT_LATENESS_MS`) late for a due renewal, the caller may
+  send the heartbeat at the due time instead (`renewal_heartbeat_at`).
+- A heartbeat without a due renewal carries no section, and keeps its four-,
+  seven- or eight-item form.
+- A Service with an unanswered `lease.acquire` stays out of every section
+  until that request is answered or abandoned. Because the heartbeat
+  carries no `consumer_seq`, a Service in an unanswered section may still be
+  sent in a `lease.acquire`, for example by the safety net. Its grant check
+  above then discards a late renewal of the older grant.
+
+**Interactions.**
+
+- **Batched acquires.** `acquire` items, the safety net and the acquires after
+  `Unrenew` use `lease.acquire`, batched under `service_lease_batch.v1` when the
+  caller has verified it ([Batched consumer acquires](#batched-consumer-acquires),
+  `select_lease_batch`). The two capabilities are independent. `Unbatch`
+  through `classify_lease_batch_refusal` or
+  `ServiceControlError::lease_batch_action` withdraws batches only, and
+  `Unrenew` withdraws renewal only. A heartbeat is never an `Unbatch` signal,
+  and a `lease.results` reply is never an `Unrenew` signal.
+- **Deadline bound on retry waits.** A heartbeat with a section is a consumer
+  permit renewal for the [deadline bound](#reconnect-retry-and-rebind-jitter).
+  The deadline its retries keep alive is the earliest of the runtime lease
+  and the deadlines of the Services in its section. The safety net starts at
+  60 seconds, before the last 15 seconds that the bound governs, so a
+  Service whose heartbeat keeps failing moves to `lease.acquire`. That
+  request's own retries then follow the bound.
+- **Authority restart and the grant bounds.** An `ok` item gives no Service
+  more than an issued grant could get. Its lifetime is capped at the section's
+  ceiling, the current runtime admission and, for a consumer, the committed
+  deadline of the newest confirmed publisher grant or its Stage 3 carry
+  bound. That is the bound stated in
+  [Long Service leases](#long-service-leases). An authority keeps renewal
+  state in memory. After a restart, which is an epoch advance, it answers
+  every consumer item with `acquire`, and the caller carries each permit to
+  its own deadline as in
+  [Authority restart and permit continuity](#authority-restart-and-permit-continuity).
+  A publisher `ok` is signed only after the extended deadline is committed,
+  so the stored publisher deadline always equals the newest signed one.
+- **Once-per-stream attestation.** The stream attestation reference keeps
+  position 8. On an attested bound stream the nine-item heartbeat carries it,
+  and on any other path the position is null and the per-operation pattern
+  applies. The [attestation check](#once-per-stream-runtime-attestation) runs
+  before any renewal. Its `attestation_required` refusal answers the whole
+  heartbeat and renews nothing. After re-attestation the caller retries the
+  same logical heartbeat, section included. After `PerOperation`, the next
+  heartbeat is a new logical request without a reference, with its own
+  `renewal_seq`.
+
+**Code.** `LEASE_RENEWAL_CAPABILITY`, `MAX_RENEWAL_ITEMS`,
+`MAX_RENEWAL_GROUPS`, `MAX_RENEWAL_GROUP_ITEMS`, `RENEWAL_SAFETY_NET_MS`,
+`RENEWAL_HEARTBEAT_LATENESS_MS`, `RenewalCode`, `RenewalAction`,
+`classify_renewal_item`, `renewal_refusal_code`, `RenewalSupport`,
+`renewal_safety_net_due` and `renewal_heartbeat_at` are in
+`nsshared_control::service` (`service/lease_renewal.rs`), and
+`ReadyProof::refresh_proof_digest` is on the M6 message type. The wire types
+`LeaseRenewal`, `RenewalGroup`, `RenewalItem`, `PublisherRenewalItem`,
+`RenewalResult`, `RenewalGroupResult`, `RenewalItemResult` and
+`NodeHeartbeatReceipt` are in `nsshared_control::account::control`
+(`reports/lease_renewal.rs`, `reports/node.rs`).
+
 ### Carried successor head
 
 A `publisher-not-ready` reply to LeaseAcquire may carry the consumer's
@@ -2426,7 +2696,8 @@ Code, in `crates/nsshared-control/src/account/control/` with public items at
 | `reports.rs` | `ControlReportOperation`, `HeartbeatRequest`, `HeartbeatResponse`, `GatewayReport`, `GatewayCertificateObservation`, `GatewayReportResponse`, `MaterialStatusResponse` |
 | `reports/component_report.rs` | `ComponentReport`, `RelayCapability`, `RelayAdmissionMode`, `RelayDeploymentMode`, `COMPONENT_GIT_SHA_BYTES`, `MAX_COMPONENT_VERSION_BYTES`, `MAX_COMPONENT_REPORT_JSON_BYTES`, `MAX_COMPONENT_REPORT_BYTES` |
 | `stream_attestation.rs` | `StreamAttestation`, `AttestedRuntime`, `CurrentBind`, `StreamAttestationRefusal`, `StreamRefusalContext`, `StreamRefusalResponse` |
-| `reports/node.rs` | `NodeRuntimeFence`, `NodeHeartbeatRequest`, `NodeHeartbeatResponse`, `NodeDisconnectRequest`, `NodeDisconnectResponse`, `NodeReportContext`, `NodeReportError` |
+| `reports/node.rs` | `NodeRuntimeFence`, `NodeHeartbeatRequest`, `NodeHeartbeatResponse`, `NodeHeartbeatReceipt`, `NodeDisconnectRequest`, `NodeDisconnectResponse`, `NodeReportContext`, `NodeReportError` |
+| `reports/lease_renewal.rs` | `LeaseRenewal`, `RenewalGroup`, `RenewalItem`, `PublisherRenewalItem`, `RenewalResult`, `RenewalGroupResult`, `RenewalItemResult` |
 | `signed_request.rs` | `SignedAccountRequest`, `SignedUrlScope` |
 | `route_command.rs` | `RouteCommand`, `RouteAction`, `RouteReceipt`, `RouteOutcome`, `RouteResponse`, `CommittedSelection`, `RouteDecision`, `decide_route_command`, `RouteError` |
 | `node_l3_status.rs` | `NodeL3StatusRequest`, `NodeL3StatusKey`, `NodeL3Status`, `NodeL3StatusContext`, `NodeL3StatusResponse`, `node_l3_event_digest` |
@@ -2444,6 +2715,13 @@ items),
 `LeaseBatchRefusalAction`, `LEASE_BATCH_REQUEST_CODES`,
 `is_lease_batch_request_code` and `select_lease_batch` (`service/lease_batch.rs`,
 tested by `service::lease_batch`).
+The [heartbeat renewal](#lease-renewal-in-the-heartbeat) items are in
+`service/lease_renewal.rs`: `LEASE_RENEWAL_CAPABILITY`, `MAX_RENEWAL_ITEMS`,
+`MAX_RENEWAL_GROUPS`, `MAX_RENEWAL_GROUP_ITEMS`, `RENEWAL_SAFETY_NET_MS`,
+`RENEWAL_HEARTBEAT_LATENESS_MS`, `RenewalCode`, `RenewalAction`,
+`classify_renewal_item`, `renewal_refusal_code`, `RenewalSupport`,
+`renewal_safety_net_due` and `renewal_heartbeat_at`, with
+`ReadyProof::refresh_proof_digest`.
 
 Vectors are produced independently by the Python producers in
 `tools/vectors/nsvec/producers/control/account/` and consumed by Rust tests
@@ -2465,6 +2743,7 @@ without using Rust output as producer input.
 | `account::control::node_l3_status` | `crates/nsshared-control/tests/vectors/account/control/node-l3-status.vec` | Signed event digest bytes, canonical reports, exact receipts, replaced-source and same-version/different-event fencing, rejection, authenticated FetchFailed denial and complete-empty removal |
 | `account::control::service_control` | `crates/nsshared-control/tests/vectors/account/control/service-control.vec` | Exact bytes for two Networks (`contribution_network_sessions`), receipts, failures and bootstrap results, singleton leases, carried successor heads, reverse operations, encoding, bounds, cross-Network and stale-session refusals, stream attestation references and refusals, batched acquires and `lease.results` replies, including which refused replies are `Unbatch` and the refusal each would otherwise get (`batched_lease_requests`, `batched_lease_replies`) |
 | `account::control::stream_attestation` | `crates/nsshared-control/tests/vectors/account/control/stream-attestation.vec`, `crates/nsshared-control/tests/vectors/account/control/service-control.vec`; Rust-only tables | Vectors: eight-item heartbeat bytes and refusals, `attestation_required` refusals and their correlation, references in lease requests. Rust-only tables (no wire item): the stream check matrix, the stream record and the bounded re-attestation and fallback rule |
+| `account::control::lease_renewal` | `crates/nsshared-control/tests/vectors/account/control/lease-renewal.vec`, with the legacy forms of `node-liveness.vec` and `stream-attestation.vec`; Rust-only tables | Vectors: nine-item requests in every valid shape, every bound at and over its limit, order, missing, extra and swapped items; five-item responses with every item code and field rule; receipts against their retained request (`accept`, `unrenew`, `refuse`), including a ceiling breach, a result without a section and a section without a result; item code classification per list; the publisher proof digest. The legacy four-, seven- and eight-item forms re-encode byte for byte. Rust-only tables: encoder bounds, `RenewalSupport`, the safety net and the heartbeat schedule |
 
 The route command fence sequence uses a labelled authority with the same full
 source I, K and derived addresses across sources A and B: register a pending
