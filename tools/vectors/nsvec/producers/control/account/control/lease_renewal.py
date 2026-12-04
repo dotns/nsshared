@@ -33,39 +33,27 @@ SNAPSHOT = bytes([14]) * 32
 PROOF = bytes([0x31]) * 32
 INCARNATION = [bytes([0x61]) * 16, 2]
 
-# The M6 lease refusal codes of a typed lease.result, with their lease refusal
-# action from the "Lease refusal actions" table.
-REFUSALS = {
-    "invalid-floor-cidr": "fence",
-    "invalid-floor-binding": "fence",
-    "invalid-floor-order": "fence",
-    "default-exit-unsupported": "fence",
-    "floor-limit": "fence",
-    "unsupported-version": "fence",
-    "unsupported-field": "fence",
-    "invalid-encoding": "fence",
-    "unauthorized": "fence",
-    "stale-runtime": "rebind-if-attributable",
-    "stale-epoch": "rebind-then-renew",
+# The Service-specific refusal codes of a renewal item, with their lease
+# refusal action from the "Lease refusal actions" table.
+ITEM_REFUSALS = {
     "stale-session": "rebind-if-attributable",
-    "stale-report": "fence",
     "stale-snapshot": "fence",
     "stale-listener": "fence",
     "stale-proposal": "fence",
-    "stale-refresh": "fence",
-    "enforcement-not-applied": "fence",
-    "runtime-recovery-required": "fence",
-    "digest-conflict": "fence",
     "state-inconsistent": "fence",
     "port-unavailable": "fence",
-    "port-pool-exhausted": "fence",
-    "allocation-exhausted": "fence",
-    "recovery-required": "fence",
-    "apply-failed": "fence",
     "lease-expired": "fence",
-    "storage-unavailable": "retry",
-    "counter-exhausted": "fence",
 }
+# The other M6 lease refusal codes of a typed lease.result. They concern facts
+# the whole heartbeat shares, or other operations, and are never item codes.
+REQUEST_LEVEL = [
+    "invalid-floor-cidr", "invalid-floor-binding", "invalid-floor-order",
+    "default-exit-unsupported", "floor-limit", "unsupported-version", "unsupported-field",
+    "invalid-encoding", "unauthorized", "stale-runtime", "stale-epoch", "stale-report",
+    "stale-refresh", "enforcement-not-applied", "runtime-recovery-required", "digest-conflict",
+    "port-pool-exhausted", "allocation-exhausted", "recovery-required", "apply-failed",
+    "storage-unavailable", "counter-exhausted",
+]
 # Codes that are never item codes: heartbeat-level outcomes, codes of other
 # reply forms, and unknown text.
 NOT_ITEM_CODES = [
@@ -254,9 +242,14 @@ def vectors():
     resp("reproof-publisher", response(result([result_group([], [coded(1, "reproof")])])))
     resp("publisher-not-ready-consumer",
          response(result([result_group([coded(1, "publisher-not-ready")])])))
-    for code in REFUSALS:
+    for code in ITEM_REFUSALS:
         resp("refused-consumer-" + code, response(result([result_group([coded(1, code)])])))
         resp("refused-publisher-" + code, response(result([result_group([], [coded(1, code)])])))
+    for code in REQUEST_LEVEL:
+        resp("request-level-consumer-" + code,
+             response(result([result_group([coded(1, code)])])), "field")
+        resp("request-level-publisher-" + code,
+             response(result([result_group([], [coded(1, code)])])), "field")
     resp("two-groups", response(result([result_group([ok(1)]),
                                         result_group([ok(1, network(1))], net=network(1))])))
     resp("ok-remaining-zero", response(result([result_group([ok(1, remaining=0)])])), "field")
@@ -317,7 +310,7 @@ def vectors():
             result_group([coded(1, "stale-session", network(1))], net=network(1))]
     receipt("match", pending, response(result(good)), "accept")
     receipt("match-reproof", pending, response(result(
-        [result_group([coded(1, "storage-unavailable"), ok(2, remaining=1)],
+        [result_group([coded(1, "lease-expired"), ok(2, remaining=1)],
                       [coded(3, "reproof")]), good[1]])), "accept")
     receipt("legacy", LEGACY_REQUEST, LEGACY_RESPONSE, "accept")
     receipt("legacy-attested", LEGACY_REQUEST[:3] + [HEARTBEAT, None, None, None, REFERENCE],
@@ -373,11 +366,25 @@ def vectors():
         code("acquire", role, "acquire")
         code("reproof", role, "reproof" if role == "publisher" else "invalid")
         code("publisher-not-ready", role, "fence" if role == "consumer" else "invalid")
-        for text, action in REFUSALS.items():
+        for text, action in ITEM_REFUSALS.items():
             code(text, role, action)
+        for text in REQUEST_LEVEL:
+            code(text, role, "invalid")
         # The empty code is covered by a response vector; fixture text is never empty.
         for text in filter(None, NOT_ITEM_CODES):
             code(text, role, "invalid")
+
+    # The safety net: a lease issued for over 30 s renews in the heartbeat, and
+    # its net is due below min(60 s, issued - min(issued / 2, 30 s) - 15 s).
+    for issued in [0, 1, 10000, 30000, 30001, 31000, 40000, 45000, 50000, 60000, 75000, 90000,
+                   104999, 105000, 119999, 120000]:
+        if issued > 30000:
+            bound = min(60000, max(0, issued - min(issued // 2, 30000) - 15000))
+        else:
+            bound = None
+        out.append([("name", f"safety-net-{issued}"), ("kind", "safety-net"),
+                    ("issued", issued), ("member", "yes" if bound is not None else "no"),
+                    ("bound", "none" if bound is None else bound)])
 
     # The publisher proof digest: SHA-256 of the canonical lease.refresh body.
     ref = [NSD, HOME, service_id(3)]

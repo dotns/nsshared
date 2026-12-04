@@ -11,17 +11,28 @@ refresh_proof_digest, grant_id]`. The section has at most 64 groups, 256
 items per list and 1024 items in total, checked before allocation.
 `NodeHeartbeatResponse` gains a five-item form with one result per item in
 request order: `ok` with the renewed lifetime from the heartbeat's original
-anchor, `acquire`, `reproof` for a publisher, or an M6 lease refusal code
-classified as in `lease.results`. Each item result echoes its `ServiceRef`.
+anchor, `acquire`, `reproof` for a publisher, or a Service-specific lease
+refusal code (`RENEWAL_REFUSAL_CODES`, plus `publisher-not-ready` for a
+consumer) classified as in `lease.results`. Request-level codes such as
+`storage-unavailable`, `stale-epoch` or `unsupported-field` are not item
+codes. Each item result echoes its `ServiceRef`.
 `NodeHeartbeatResponse::receipt_for` correlates a receipt with its request.
 A receipt that lacks the result, or whose result is undecodable or does not
 match the section, gives `NodeHeartbeatReceipt::Unrenew`. `RenewalSupport`
 applies the `Unrenew` rule per endpoint, authority and epoch, as for
-`Unbatch`. `classify_renewal_item` classifies the items.
-`renewal_safety_net_due` sends a Service that has less than 60 seconds left
-to `lease.acquire` whatever the renewal state, and `renewal_heartbeat_at`
-moves a heartbeat that would be more than 2 seconds late for a due renewal.
-`ReadyProof::refresh_proof_digest` gives the publisher item digest. The spec
+`Unbatch`; any unsigned 4xx counts. `classify_renewal_item` classifies the
+items. A lease renews in the heartbeat while its last issued lifetime is
+over 30 seconds (`renews_in_heartbeat`). The safety net sends it to
+`lease.acquire` or `LeaseRefresh` once less than
+`min(60 s, issued - base_delay - 15 s)` remains
+(`renewal_safety_net_bound`, `renewal_safety_net_due`). That is 15 seconds
+after its renewal time at the earliest, and any applied renewal resets it.
+Grants that are short by design, such as those capped by a publisher's
+deadline, therefore never loop through the net.
+`renewal_heartbeat_at` moves a heartbeat that would be more than 2 seconds
+late for a due renewal, and the moved heartbeat replaces that timer slot.
+`ReadyProof::refresh_proof_digest` gives the publisher item digest, which
+names the latest refresh the authority accepted for the grant. The spec
 section "Lease renewal in the heartbeat" states the contract and its
 interaction with batched acquires, the deadline bound on retry waits, Stage 3
 carry, the publisher grant bound and once-per-stream attestation.

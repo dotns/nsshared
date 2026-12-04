@@ -4,11 +4,12 @@
 use nsshared_control::account::{AccountError, control::*};
 use nsshared_control::service::{
     LEASE_RENEWAL_CAPABILITY, LONG_LEASE_CAPABILITY, LONG_MAX_LEASE_MS, LeaseRefusalAction,
-    MAX_RENEWAL_GROUP_ITEMS, MAX_RENEWAL_GROUPS, MAX_RENEWAL_ITEMS, Message, MessageBody,
-    RENEWAL_HEARTBEAT_LATENESS_MS, RENEWAL_SAFETY_NET_MS, RUNTIME_BIND_V2_CAPABILITY,
-    RenewalAction, RenewalCode, RenewalSupport, ServiceLeaseRef, ServiceRef, StreamAttestationRef,
-    classify_lease_refusal, classify_renewal_item, renewal_heartbeat_at, renewal_refusal_code,
-    renewal_safety_net_due,
+    MAX_LEASE_MS, MAX_RENEWAL_GROUP_ITEMS, MAX_RENEWAL_GROUPS, MAX_RENEWAL_ITEMS, Message,
+    MessageBody, RENEWAL_HEARTBEAT_LATENESS_MS, RENEWAL_REFUSAL_CODES, RENEWAL_SAFETY_NET_GRACE_MS,
+    RENEWAL_SAFETY_NET_MS, RUNTIME_BIND_V2_CAPABILITY, RenewalAction, RenewalCode, RenewalSupport,
+    ServiceLeaseRef, ServiceRef, StreamAttestationRef, classify_lease_refusal,
+    classify_renewal_item, renewal_heartbeat_at, renewal_refusal_code, renewal_safety_net_bound,
+    renewal_safety_net_due, renews_in_heartbeat,
 };
 use nsshared_testkit::vectors::Vector;
 
@@ -272,8 +273,8 @@ fn five_item_responses_decode_and_reencode_exactly() {
         }
     }
     // ok, ok at 1 ms, ok publisher, two acquires, reproof, publisher-not-ready,
-    // two groups and 29 refusal codes in each list.
-    assert_eq!(accepted, 8 + 2 * 29);
+    // two groups and the 7 Service-specific refusal codes in each list.
+    assert_eq!(accepted, 8 + 2 * RENEWAL_REFUSAL_CODES.len());
 }
 
 #[test]
@@ -391,7 +392,35 @@ fn item_codes_classify_like_lease_results() {
         }
         checked += 1;
     }
-    assert_eq!(checked, 2 * (4 + 29 + 9));
+    // Per list: ok, acquire, reproof, publisher-not-ready, 7 item refusals,
+    // 22 request-level codes and 9 other texts.
+    assert_eq!(checked, 2 * (4 + 7 + 22 + 9));
+    assert_eq!(RENEWAL_REFUSAL_CODES.len(), 7);
+    for code in RENEWAL_REFUSAL_CODES {
+        let expected = if *code == "stale-session" {
+            LeaseRefusalAction::RebindIfAttributable
+        } else {
+            LeaseRefusalAction::Fence
+        };
+        assert_eq!(
+            classify_renewal_item(RenewalCode::Refused(code)),
+            RenewalAction::Refused(expected)
+        );
+    }
+    // Request-level codes are not item codes, so no item can ask for a rebind
+    // of the whole runtime or a retry of the whole heartbeat.
+    for code in [
+        "storage-unavailable",
+        "stale-epoch",
+        "stale-runtime",
+        "unsupported-field",
+        "unsupported-version",
+        "invalid-encoding",
+        "unauthorized",
+    ] {
+        assert_eq!(RenewalCode::parse(code, false), None, "{code}");
+        assert_eq!(RenewalCode::parse(code, true), None, "{code}");
+    }
     assert!(!RenewalCode::Reproof.allowed(false));
     assert!(!RenewalCode::Refused("publisher-not-ready").allowed(true));
     assert!(!RenewalCode::Refused("stream-not-attested").allowed(false));
@@ -463,19 +492,186 @@ fn renewal_support_applies_unrenew_per_endpoint_authority_and_epoch() {
     assert_eq!(RenewalSupport::<u8>::default(), RenewalSupport::new());
 }
 
-#[test]
-fn safety_net_and_heartbeat_schedule() {
-    assert_eq!(RENEWAL_SAFETY_NET_MS, 60_000);
-    assert!(!renewal_safety_net_due(LONG_MAX_LEASE_MS));
-    assert!(!renewal_safety_net_due(60_000));
-    assert!(renewal_safety_net_due(59_999));
-    assert!(renewal_safety_net_due(0));
+/// One held lease on the caller's monotonic clock, in milliseconds.
+#[derive(Clone, Copy, Debug)]
+struct Held {
+    deadline: u64,
+    anchor: u64,
+    issued: u64,
+}
 
+impl Held {
+    fn grant(anchor: u64, issued: u64) -> Self {
+        Self {
+            deadline: anchor + issued,
+            anchor,
+            issued,
+        }
+    }
+    /// Applies a renewal or grant, keeping the later deadline and resetting
+    /// the issued lifetime, as the contract requires.
+    fn apply(&mut self, anchor: u64, issued: u64) {
+        self.deadline = self.deadline.max(anchor + issued);
+        self.anchor = anchor;
+        self.issued = issued;
+    }
+    /// Renewal time under the long-lease schedule, with a jitter of
+    /// `jitter_percent` of the base delay.
+    fn renewal_at(self, jitter_percent: u64) -> u64 {
+        let base = (self.issued / 2).min(30_000);
+        self.anchor + base - base * jitter_percent / 100
+    }
+    fn net_due(self, now: u64) -> bool {
+        renewal_safety_net_due(self.deadline.saturating_sub(now), self.issued)
+    }
+}
+
+#[test]
+fn safety_net_bound_matches_the_independent_table() {
+    let mut checked = 0;
+    for v in vectors().iter().filter(|v| v.get("kind") == "safety-net") {
+        let issued = v.u64("issued");
+        assert_eq!(
+            renews_in_heartbeat(issued),
+            v.get("member") == "yes",
+            "{}",
+            v.name()
+        );
+        let bound = renewal_safety_net_bound(issued);
+        match v.get("bound") {
+            "none" => assert_eq!(bound, None, "{}", v.name()),
+            text => assert_eq!(bound, Some(text.parse().unwrap()), "{}", v.name()),
+        }
+        // Never due right after the grant, due just below the bound.
+        assert!(!renewal_safety_net_due(issued, issued), "{}", v.name());
+        if let Some(bound) = bound {
+            assert!(!renewal_safety_net_due(bound, issued), "{}", v.name());
+            assert_eq!(
+                renewal_safety_net_due(bound.saturating_sub(1), issued),
+                bound > 0,
+                "{}",
+                v.name()
+            );
+        } else {
+            for remaining in [0, 1, issued / 2, issued] {
+                assert!(!renewal_safety_net_due(remaining, issued), "{}", v.name());
+            }
+        }
+        checked += 1;
+    }
+    assert_eq!(checked, 16);
+    assert_eq!(RENEWAL_SAFETY_NET_MS, 60_000);
+    assert_eq!(RENEWAL_SAFETY_NET_GRACE_MS, 15_000);
+}
+
+#[test]
+fn safety_net_waits_for_the_renewal_time_and_its_grace() {
+    // 30 s or less: the short-lease path, never in a section, no net.
+    for issued in [1, 10_000, 29_999, MAX_LEASE_MS] {
+        assert!(!renews_in_heartbeat(issued));
+        assert_eq!(renewal_safety_net_bound(issued), None);
+        assert!((0..=issued).all(|remaining| !renewal_safety_net_due(remaining, issued)));
+    }
+    // A 50 s, a 90 s and a 120 s grant: renewal at 25, 30 and 30 s, net at
+    // 40, 45 and 60 s after the grant.
+    for (issued, renewal, net) in [
+        (50_000, 25_000, 40_000),
+        (90_000, 30_000, 45_000),
+        (120_000, 30_000, 60_000),
+    ] {
+        let lease = Held::grant(0, issued);
+        assert_eq!(lease.renewal_at(0), renewal);
+        assert!(!lease.net_due(0), "{issued}");
+        assert!(!lease.net_due(renewal), "{issued}");
+        assert!(!lease.net_due(net), "{issued}");
+        assert!(lease.net_due(net + 1), "{issued}");
+        assert!(net >= renewal + RENEWAL_SAFETY_NET_GRACE_MS);
+    }
+    // For every long lifetime and jitter, the net is not due during the
+    // renewal time and the 15 s grace after it.
+    for issued in (MAX_LEASE_MS + 1..=LONG_MAX_LEASE_MS).step_by(250) {
+        for jitter in [0, 5, 10] {
+            let lease = Held::grant(0, issued);
+            let grace_end = lease.renewal_at(jitter) + RENEWAL_SAFETY_NET_GRACE_MS;
+            assert!(!lease.net_due(grace_end), "{issued} {jitter}");
+        }
+    }
+}
+
+#[test]
+fn shrinking_grant_renews_without_the_safety_net() {
+    // The publisher went offline: its committed deadline stays at 90 s, so
+    // every consumer grant and renewal is capped there and shrinks to 0.
+    let publisher_deadline = 90_000;
+    for jitter in [0, 10] {
+        for lateness in [0, RENEWAL_HEARTBEAT_LATENESS_MS] {
+            let mut lease = Held::grant(0, publisher_deadline);
+            let (mut renewals, mut acquires, mut now) = (0, 0, 0);
+            while lease.deadline > now {
+                let renewing = renews_in_heartbeat(lease.issued);
+                let sent = if renewing {
+                    lease.renewal_at(jitter) + lateness
+                } else {
+                    // The short-lease path renews by lease.acquire.
+                    lease.anchor + (lease.issued / 2).min(10_000)
+                };
+                if sent >= lease.deadline {
+                    break;
+                }
+                // The section is in flight for 1.5 s; the net never fires.
+                let reply = sent + 1_500;
+                for t in (now..=reply.min(lease.deadline)).step_by(100) {
+                    assert!(!lease.net_due(t), "t={t} {lease:?}");
+                }
+                let remaining = publisher_deadline.saturating_sub(sent);
+                if remaining == 0 {
+                    break;
+                }
+                lease.apply(sent, remaining);
+                if renewing {
+                    renewals += 1;
+                } else {
+                    acquires += 1;
+                }
+                now = reply;
+            }
+            // Two heartbeat renewals, then a few short-path acquires; no loop.
+            assert!(renewals >= 2 && acquires <= 6, "{renewals} {acquires}");
+            assert_eq!(lease.deadline, publisher_deadline);
+        }
+    }
+}
+
+#[test]
+fn lost_heartbeats_reach_the_safety_net_once() {
+    // Every heartbeat is lost: the net is due 60 s into a 120 s grant.
+    let mut lease = Held::grant(0, LONG_MAX_LEASE_MS);
+    let first = (0..LONG_MAX_LEASE_MS).find(|t| lease.net_due(*t)).unwrap();
+    assert_eq!(first, 60_001);
+    // The acquire it sends is granted 120 s again and resets the net.
+    lease.apply(first + 500, LONG_MAX_LEASE_MS);
+    assert!(!lease.net_due(first + 500));
+    assert!(!lease.net_due(first + 500 + 60_000));
+    // A publisher still on 30 s leases caps the consumer at 30 s: the lease
+    // keeps the short path and the net never fires.
+    let mut short = Held::grant(0, 30_000);
+    for step in 0..20 {
+        let sent = short.anchor + 10_000;
+        assert!((short.anchor..sent).all(|t| !short.net_due(t)), "{step}");
+        short.apply(sent, 30_000);
+    }
+}
+
+#[test]
+fn heartbeat_schedule() {
     assert_eq!(RENEWAL_HEARTBEAT_LATENESS_MS, 2_000);
     // A timer within 2 s of the due time stands.
     assert_eq!(renewal_heartbeat_at(12_000, 10_000), 12_000);
     assert_eq!(renewal_heartbeat_at(9_000, 10_000), 9_000);
-    // A timer more than 2 s late gives way to the due time.
+    // A timer more than 2 s late gives way to the due time, and the moved
+    // heartbeat replaces that timer slot: the next timer is 10 s after it.
     assert_eq!(renewal_heartbeat_at(12_001, 10_000), 10_000);
+    let next_timer = renewal_heartbeat_at(19_000, 10_000) + 10_000;
+    assert_eq!(next_timer, 20_000);
     assert_eq!(renewal_heartbeat_at(u64::MAX, u64::MAX - 1), u64::MAX);
 }
