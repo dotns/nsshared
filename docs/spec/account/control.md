@@ -1617,8 +1617,27 @@ all three.
   `info.get` and Service session steps of a rebind, it is `min_remaining` as
   defined below.
 - The client starts the retry no later than 15 seconds
-  (`RETRY_DEADLINE_MARGIN_MS`) before that deadline, and at once when 15
-  seconds or less remain: `clamp_retry_wait(wait, min_remaining)`.
+  (`RETRY_DEADLINE_MARGIN_MS`) before that deadline:
+  `clamp_retry_wait(wait, min_remaining)`. The first attempt in the last 15
+  seconds therefore starts no later than 15 seconds before the deadline.
+- When 15 seconds or less remain, the client does not retry at once. This
+  covers every retry the bound applies to: runtime heartbeats, publisher
+  `LeaseRefresh`, consumer permit renewals and the steps of a rebind. Between
+  attempts it waits a floor drawn uniformly from `[0.5 s, 2 s]`
+  (`DEADLINE_RETRY_FLOOR_MIN_MS`, `DEADLINE_RETRY_FLOOR_MAX_MS`). The draw
+  narrows to end at least 1 millisecond before the deadline, like the epoch
+  rebind delay. The floor keeps a fast failure, such as a refused connection,
+  from retrying back to back, and the draw keeps clients with similar
+  deadlines spread. A success leaves the floor.
+- Within those 15 seconds the client waits the larger of the floor draw and
+  the clamped `Retry-After` hint of the failure, and ignores the backoff
+  draw and the loop cap. The bound does not shorten the hint here, so a
+  shedding authority is not retried sooner than it asked. It starts no
+  attempt at or after the deadline. When 0.5 seconds or less remain, or the
+  hint ends at or after the deadline, it starts no further attempt for that
+  deadline, and the deadline lapses under its own rules:
+  `deadline_retry_wait(wait, retry_after, min_remaining, rng)` returns no
+  wait.
 - A deadline that has passed keeps nothing alive and no longer bounds the
   wait.
 

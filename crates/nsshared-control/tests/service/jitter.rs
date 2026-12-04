@@ -4,10 +4,10 @@ use std::collections::VecDeque;
 use std::convert::Infallible;
 
 use nsshared_control::service::{
-    CONSUMER_REBIND_WINDOW_MS, GATEWAY_REBIND_WINDOW_MS, PUBLISHER_REBIND_WINDOW_MS,
-    REBIND_PERMIT_MARGIN_MS, RETRY_BACKOFF_BASE_MS, RETRY_BACKOFF_DEFAULT_CAP_MS,
-    RETRY_DEADLINE_MARGIN_MS, RebindRole, clamp_retry_wait, epoch_rebind_delay,
-    full_jitter_backoff,
+    CONSUMER_REBIND_WINDOW_MS, DEADLINE_RETRY_FLOOR_MAX_MS, DEADLINE_RETRY_FLOOR_MIN_MS,
+    GATEWAY_REBIND_WINDOW_MS, PUBLISHER_REBIND_WINDOW_MS, REBIND_PERMIT_MARGIN_MS,
+    RETRY_BACKOFF_BASE_MS, RETRY_BACKOFF_DEFAULT_CAP_MS, RETRY_DEADLINE_MARGIN_MS, RebindRole,
+    clamp_retry_wait, deadline_retry_wait, epoch_rebind_delay, full_jitter_backoff,
 };
 use proptest::prelude::*;
 use rand_core::TryRng;
@@ -264,6 +264,98 @@ fn shed_retries_after_a_spread_rebind_keep_the_permit() {
     assert_eq!(remaining, RETRY_DEADLINE_MARGIN_MS);
 }
 
+#[test]
+fn deadline_retries_wait_the_floor_in_the_last_margin() {
+    assert_eq!(DEADLINE_RETRY_FLOOR_MIN_MS, 500);
+    assert_eq!(DEADLINE_RETRY_FLOOR_MAX_MS, 2_000);
+    for wait in [0, 1, 20_000, 30_000, u64::MAX] {
+        // 15 s down to just over 2 s left: the whole floor range, whatever
+        // the loop would have waited. The word 1_500 maps to the top, and
+        // 1_501 wraps to the bottom.
+        for remaining in [2_001, 14_999, 15_000] {
+            let floor = |rng: &mut Scripted| deadline_retry_wait(wait, None, Some(remaining), rng);
+            assert_eq!(floor(&mut Scripted::new(&[1_500])), Some(2_000));
+            assert_eq!(floor(&mut Scripted::new(&[1_501])), Some(500));
+            assert_eq!(
+                floor(&mut Scripted::new(&[u64::MAX])),
+                Some(500 + u64::MAX % 1_501)
+            );
+        }
+        // Nothing carried, or more than 15 s left: the deadline bound alone,
+        // without a draw (an empty script panics on a draw).
+        for remaining in [None, Some(15_001), Some(40_000), Some(u64::MAX)] {
+            for hint in [None, Some(1_000), Some(60_000)] {
+                assert_eq!(
+                    deadline_retry_wait(wait, hint, remaining, &mut Scripted::new(&[])),
+                    Some(clamp_retry_wait(wait, remaining))
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn the_floor_narrows_so_no_attempt_starts_at_the_deadline() {
+    // 1.2 s left: the floor covers [500, 1_199].
+    let near = |rng: &mut Scripted| deadline_retry_wait(0, None, Some(1_200), rng);
+    assert_eq!(near(&mut Scripted::new(&[699])), Some(1_199));
+    assert_eq!(near(&mut Scripted::new(&[700])), Some(500));
+    // 501 ms left: only 500 ms fits.
+    for word in [0, 1, u64::MAX] {
+        assert_eq!(
+            deadline_retry_wait(0, None, Some(501), &mut Scripted::new(&[word])),
+            Some(500)
+        );
+    }
+    // 500 ms or less left, including a deadline reached: no further attempt
+    // and no draw.
+    for remaining in [0, 1, 499, 500] {
+        assert_eq!(
+            deadline_retry_wait(0, None, Some(remaining), &mut Scripted::new(&[])),
+            None
+        );
+    }
+}
+
+#[test]
+fn a_retry_after_hint_in_the_last_margin_raises_the_floor_up_to_the_deadline() {
+    let with_hint = |hint, word| {
+        deadline_retry_wait(
+            30_000,
+            Some(hint),
+            Some(15_000),
+            &mut Scripted::new(&[word]),
+        )
+    };
+    // The larger of the floor draw and the hint.
+    assert_eq!(with_hint(1_000, 1_501), Some(1_000));
+    assert_eq!(with_hint(1_000, 1_500), Some(2_000));
+    assert_eq!(with_hint(14_999, 1_500), Some(14_999));
+    // A hint that ends at or after the deadline: no further attempt.
+    assert_eq!(with_hint(15_000, 1_501), None);
+    assert_eq!(with_hint(60_000, 1_501), None);
+}
+
+#[test]
+fn failing_retries_in_the_last_margin_stay_spread_and_bounded() {
+    // A deadline-bound retry whose every attempt fails at once. The first
+    // attempt in the margin starts at the latest start; later attempts wait
+    // the floor and none starts at or after the deadline.
+    for seed in 0..64 {
+        let mut rng = SplitMix(seed);
+        let mut remaining = RETRY_DEADLINE_MARGIN_MS;
+        let mut attempts = 1;
+        while let Some(wait) = deadline_retry_wait(0, None, Some(remaining), &mut rng) {
+            assert!((500..=2_000).contains(&wait), "{wait}");
+            assert!(wait < remaining);
+            remaining -= wait;
+            attempts += 1;
+        }
+        assert!((1..=500).contains(&remaining), "{remaining} ms left");
+        assert!((9..=30).contains(&attempts), "{attempts} attempts");
+    }
+}
+
 fn role() -> impl Strategy<Value = RebindRole> {
     prop_oneof![
         Just(RebindRole::Gateway),
@@ -301,6 +393,31 @@ proptest! {
                 prop_assert!(bounded == 0 || bounded + RETRY_DEADLINE_MARGIN_MS <= remaining);
                 prop_assert!(bounded == wait || bounded == remaining.saturating_sub(RETRY_DEADLINE_MARGIN_MS));
             }
+        }
+    }
+
+    #[test]
+    fn a_deadline_retry_never_spins_in_the_margin(
+        wait in any::<u64>(),
+        hint in proptest::option::of(0_u64..=60_000),
+        remaining in proptest::option::of(prop_oneof![0_u64..=20_000, any::<u64>()]),
+        seed in any::<u64>(),
+    ) {
+        let next = deadline_retry_wait(wait, hint, remaining, &mut SplitMix(seed));
+        match remaining {
+            Some(remaining) if remaining <= RETRY_DEADLINE_MARGIN_MS => {
+                if let Some(next) = next {
+                    prop_assert!(next >= DEADLINE_RETRY_FLOOR_MIN_MS);
+                    prop_assert!(next < remaining);
+                    prop_assert!(next >= hint.unwrap_or(0));
+                    prop_assert!(next <= DEADLINE_RETRY_FLOOR_MAX_MS.max(hint.unwrap_or(0)));
+                } else {
+                    prop_assert!(
+                        remaining <= DEADLINE_RETRY_FLOOR_MIN_MS || hint.unwrap_or(0) >= remaining
+                    );
+                }
+            }
+            _ => prop_assert_eq!(next, Some(clamp_retry_wait(wait, remaining))),
         }
     }
 
