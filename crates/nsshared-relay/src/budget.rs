@@ -1,6 +1,13 @@
 //! Production relay budget defaults: the quick-protocol §5.2.1 table without the
 //! INTRO / INTRO_ACK row, keyed by `I` instead of `(network_id, I)` and with the 29-byte
 //! header (quick-v2 §8.5). Values only; rate limiting is the caller's.
+//!
+//! One deliberate deviation from that table: the per-Node DATA rows
+//! ([`DATA_PACKETS_PER_NODE`], [`DATA_BYTES_PER_NODE`]) allow 12.5 MiB/s per sender and
+//! per destination instead of 2 MiB/s, burst 25 MiB, and 10000 packets per second,
+//! burst 20000, so a relayed path is not held far below a 100 Mbit/s capacity floor.
+//! The unchanged global DATA rows and billing bound abuse. Every other row is the
+//! table's value.
 
 const KIB: u64 = 1024;
 const MIB: u64 = 1024 * KIB;
@@ -75,10 +82,13 @@ pub const CONTROL_PACKETS_GLOBAL: RateLimit = rate(20_000, 40_000);
 /// Node control bytes, global (quick-protocol §5.2.1).
 pub const CONTROL_BYTES_GLOBAL: RateLimit = rate(32 * MIB, 64 * MIB);
 
-/// Forwarded DATA packets, each of sender and destination (quick-protocol §5.2.1).
-pub const DATA_PACKETS_PER_NODE: RateLimit = rate(2000, 4000);
-/// Forwarded DATA bytes, each of sender and destination (quick-protocol §5.2.1).
-pub const DATA_BYTES_PER_NODE: RateLimit = rate(2 * MIB, 4 * MIB);
+/// Forwarded DATA packets, each of sender and destination: 10000 per second, burst
+/// 20000 (raised from the 2000 / 4000 of quick-protocol §5.2.1).
+pub const DATA_PACKETS_PER_NODE: RateLimit = rate(10_000, 20_000);
+/// Forwarded DATA bytes, each of sender and destination, header included: 12.5 MiB per
+/// second (just over 100 Mbit/s), burst 25 MiB (raised from the 2 MiB / 4 MiB of
+/// quick-protocol §5.2.1).
+pub const DATA_BYTES_PER_NODE: RateLimit = rate(13_107_200, 26_214_400);
 /// Forwarded DATA packets, global (quick-protocol §5.2.1).
 pub const DATA_PACKETS_GLOBAL: RateLimit = rate(100_000, 200_000);
 /// Forwarded DATA bytes, global (quick-protocol §5.2.1).
