@@ -7,6 +7,7 @@ mod floor;
 mod floor_message;
 mod jitter;
 mod lease_batch;
+mod lease_renewal;
 mod message;
 mod message_codec;
 mod private_service_protocol;
@@ -21,6 +22,12 @@ pub use jitter::{
     clamp_retry_wait, deadline_retry_wait, epoch_rebind_delay, full_jitter_backoff,
 };
 pub use lease_batch::select_lease_batch;
+pub use lease_renewal::{
+    LEASE_RENEWAL_CAPABILITY, MAX_RENEWAL_GROUP_ITEMS, MAX_RENEWAL_GROUPS, MAX_RENEWAL_ITEMS,
+    RENEWAL_HEARTBEAT_LATENESS_MS, RENEWAL_SAFETY_NET_MS, RenewalAction, RenewalCode,
+    RenewalSupport, classify_renewal_item, renewal_heartbeat_at, renewal_refusal_code,
+    renewal_safety_net_due,
+};
 pub use message::*;
 pub use private_service_protocol::*;
 pub use refusal::{

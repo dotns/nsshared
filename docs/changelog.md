@@ -1,3 +1,36 @@
+## 2026-12-04 [feature]
+
+Define `service_lease_renewal.v1` (`LEASE_RENEWAL_CAPABILITY`), so a runtime
+renews every long Service lease it holds in its `node.heartbeat` instead of
+sending `lease.acquire` and `LeaseRefresh` for them. `NodeHeartbeatRequest`
+gains a nine-item form whose last item is the renewal section
+`[renewal_seq, max_lease_ms, groups]`: one group per Network, Service session
+and applied snapshot, with held consumer leases `[service_lease_ref,
+grant_id]` and confirmed publisher listeners `[service_lease_ref,
+refresh_proof_digest, grant_id]`. The section has at most 64 groups, 256
+items per list and 1024 items in total, checked before allocation.
+`NodeHeartbeatResponse` gains a five-item form with one result per item in
+request order: `ok` with the renewed lifetime from the heartbeat's original
+anchor, `acquire`, `reproof` for a publisher, or an M6 lease refusal code
+classified as in `lease.results`. Each item result echoes its `ServiceRef`.
+`NodeHeartbeatResponse::receipt_for` correlates a receipt with its request.
+A receipt that lacks the result, or whose result is undecodable or does not
+match the section, gives `NodeHeartbeatReceipt::Unrenew`. `RenewalSupport`
+applies the `Unrenew` rule per endpoint, authority and epoch, as for
+`Unbatch`. `classify_renewal_item` classifies the items.
+`renewal_safety_net_due` sends a Service that has less than 60 seconds left
+to `lease.acquire` whatever the renewal state, and `renewal_heartbeat_at`
+moves a heartbeat that would be more than 2 seconds late for a due renewal.
+`ReadyProof::refresh_proof_digest` gives the publisher item digest. The spec
+section "Lease renewal in the heartbeat" states the contract and its
+interaction with batched acquires, the deadline bound on retry waits, Stage 3
+carry, the publisher grant bound and once-per-stream attestation.
+`NodeHeartbeatRequest::lease_renewal` and
+`NodeHeartbeatResponse::lease_renewal` are new public fields, so struct
+literals of these types need them; 0.28.0 is a minor release over 0.27.0.
+The four-, seven- and eight-item heartbeat and four-item receipt bytes and
+vectors are unchanged.
+
 ## 2026-12-04 [fix]
 
 Spread deadline-bound retries in the last 15 seconds before the deadline.
