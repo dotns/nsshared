@@ -1610,34 +1610,51 @@ retries after a transport error.
 **Deadline bound on retry waits.** Every retry wait is bounded by the deadline
 that the retried request keeps alive. This covers the backoff draw, the
 `Retry-After` hint and the cap of every loop. The bound takes precedence over
-all three.
+all three. In the last 15 seconds before the deadline, the bound on the hint
+is the last attempt instead, as below.
 
 - The deadline is the earliest carried deadline that depends on the request,
   directly or through the rebind it belongs to. For the bind, admission,
   `info.get` and Service session steps of a rebind, it is `min_remaining` as
   defined below.
-- The client starts the retry no later than 15 seconds
-  (`RETRY_DEADLINE_MARGIN_MS`) before that deadline:
-  `clamp_retry_wait(wait, min_remaining)`. The first attempt in the last 15
-  seconds therefore starts no later than 15 seconds before the deadline.
+- While more than 15 seconds (`RETRY_DEADLINE_MARGIN_MS`) remain, the client
+  starts the retry no later than 15 seconds before that deadline:
+  `clamp_retry_wait(wait, min_remaining)`. A failure earlier than that
+  therefore never schedules its retry past the start of the last 15 seconds.
 - When 15 seconds or less remain, the client does not retry at once. This
   covers every retry the bound applies to: runtime heartbeats, publisher
-  `LeaseRefresh`, consumer permit renewals and the steps of a rebind. Between
-  attempts it waits a floor drawn uniformly from `[0.5 s, 2 s]`
-  (`DEADLINE_RETRY_FLOOR_MIN_MS`, `DEADLINE_RETRY_FLOOR_MAX_MS`). The draw
-  narrows to end at least 1 millisecond before the deadline, like the epoch
-  rebind delay. The floor keeps a fast failure, such as a refused connection,
-  from retrying back to back, and the draw keeps clients with similar
-  deadlines spread. A success leaves the floor.
-- Within those 15 seconds the client waits the larger of the floor draw and
-  the clamped `Retry-After` hint of the failure, and ignores the backoff
-  draw and the loop cap. The bound does not shorten the hint here, so a
-  shedding authority is not retried sooner than it asked. It starts no
-  attempt at or after the deadline. When 0.5 seconds or less remain, or the
-  hint ends at or after the deadline, it starts no further attempt for that
-  deadline, and the deadline lapses under its own rules:
-  `deadline_retry_wait(wait, retry_after, min_remaining, rng)` returns no
-  wait.
+  `LeaseRefresh`, consumer permit renewals and the steps of a rebind. After
+  each failure it ignores the backoff draw and the loop cap, and waits a
+  floor drawn uniformly from `[0.5 s, 2 s]` (`DEADLINE_RETRY_FLOOR_MIN_MS`,
+  `DEADLINE_RETRY_FLOOR_MAX_MS`). The draw narrows to end at least
+  1 millisecond before the deadline, like the epoch rebind delay. The floor
+  keeps a fast failure, such as a refused connection, from retrying back to
+  back, and the draw keeps clients with similar deadlines spread. A success
+  leaves the floor.
+- In that window the client waits the larger of the floor draw and the
+  clamped `Retry-After` hint of the failure, with the hint bounded at
+  0.5 seconds before the deadline. Up to that bound the hint is not
+  shortened, so a shedding authority is not retried sooner than it asked. A
+  hint that ends later still leaves one last attempt 0.5 seconds before the
+  deadline, or at the end of the floor draw if that is later. The client
+  does not give up instead, because a lapse comes back as rebind load that
+  no hint sheds.
+- After a failure with 0.5 seconds or less left, the client starts no
+  further attempt for that deadline. At most one retry therefore starts in
+  the last 0.5 seconds, and none at or after the deadline.
+  `deadline_retry_wait(loop_wait, retry_after, min_remaining, rng)` returns
+  the wait, or no wait once no further attempt may start. `loop_wait` is the
+  loop's own wait before any hint, and the hint enters only through
+  `retry_after`.
+- When no further attempt may start, a request that keeps only that deadline
+  alive lets it lapse under its own rules. A loop that keeps several
+  deadlines alive, such as a rebind or a batched consumer renewal, does not
+  abandon the request. It waits until that deadline passes, then computes
+  the next wait against the next carried deadline.
+- In the last 15 seconds, a `Retry-After` hint of 15 seconds or more always
+  reaches the last-attempt bound. An authority whose maximum hint is
+  15 seconds or more therefore ends every in-window retry except the last
+  attempt. Operators should keep the maximum hint short.
 - A deadline that has passed keeps nothing alive and no longer bounds the
   wait.
 

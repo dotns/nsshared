@@ -10,7 +10,7 @@ use nsshared_control::service::{
     clamp_retry_wait, deadline_retry_wait, epoch_rebind_delay, full_jitter_backoff,
 };
 use proptest::prelude::*;
-use rand_core::TryRng;
+use rand_core::{Rng, TryRng};
 
 /// Returns scripted words, so a test can hit each end of a range exactly.
 struct Scripted(VecDeque<u64>);
@@ -268,12 +268,13 @@ fn shed_retries_after_a_spread_rebind_keep_the_permit() {
 fn deadline_retries_wait_the_floor_in_the_last_margin() {
     assert_eq!(DEADLINE_RETRY_FLOOR_MIN_MS, 500);
     assert_eq!(DEADLINE_RETRY_FLOOR_MAX_MS, 2_000);
-    for wait in [0, 1, 20_000, 30_000, u64::MAX] {
+    for loop_wait in [0, 1, 20_000, 30_000, u64::MAX] {
         // 15 s down to just over 2 s left: the whole floor range, whatever
         // the loop would have waited. The word 1_500 maps to the top, and
         // 1_501 wraps to the bottom.
         for remaining in [2_001, 14_999, 15_000] {
-            let floor = |rng: &mut Scripted| deadline_retry_wait(wait, None, Some(remaining), rng);
+            let floor =
+                |rng: &mut Scripted| deadline_retry_wait(loop_wait, None, Some(remaining), rng);
             assert_eq!(floor(&mut Scripted::new(&[1_500])), Some(2_000));
             assert_eq!(floor(&mut Scripted::new(&[1_501])), Some(500));
             assert_eq!(
@@ -281,17 +282,32 @@ fn deadline_retries_wait_the_floor_in_the_last_margin() {
                 Some(500 + u64::MAX % 1_501)
             );
         }
-        // Nothing carried, or more than 15 s left: the deadline bound alone,
-        // without a draw (an empty script panics on a draw).
+        // Nothing carried, or more than 15 s left: the deadline bound on the
+        // larger of the loop's wait and the hint, without a draw (an empty
+        // script panics on a draw).
         for remaining in [None, Some(15_001), Some(40_000), Some(u64::MAX)] {
             for hint in [None, Some(1_000), Some(60_000)] {
+                let wait = loop_wait.max(hint.unwrap_or(0));
                 assert_eq!(
-                    deadline_retry_wait(wait, hint, remaining, &mut Scripted::new(&[])),
+                    deadline_retry_wait(loop_wait, hint, remaining, &mut Scripted::new(&[])),
                     Some(clamp_retry_wait(wait, remaining))
                 );
             }
         }
     }
+}
+
+#[test]
+fn outside_the_last_margin_the_hint_enters_once() {
+    // The hint is not folded into the loop's wait by the caller.
+    let wait = |loop_wait, hint, remaining| {
+        deadline_retry_wait(loop_wait, hint, remaining, &mut Scripted::new(&[]))
+    };
+    assert_eq!(wait(1_000, Some(20_000), None), Some(20_000));
+    assert_eq!(wait(1_000, Some(20_000), Some(60_000)), Some(20_000));
+    assert_eq!(wait(1_000, Some(60_000), Some(40_000)), Some(25_000));
+    assert_eq!(wait(8_000, Some(1_000), Some(60_000)), Some(8_000));
+    assert_eq!(wait(8_000, None, Some(15_001)), Some(1));
 }
 
 #[test]
@@ -308,17 +324,19 @@ fn the_floor_narrows_so_no_attempt_starts_at_the_deadline() {
         );
     }
     // 500 ms or less left, including a deadline reached: no further attempt
-    // and no draw.
+    // and no draw, whatever the hint.
     for remaining in [0, 1, 499, 500] {
-        assert_eq!(
-            deadline_retry_wait(0, None, Some(remaining), &mut Scripted::new(&[])),
-            None
-        );
+        for hint in [None, Some(1_000), Some(60_000)] {
+            assert_eq!(
+                deadline_retry_wait(0, hint, Some(remaining), &mut Scripted::new(&[])),
+                None
+            );
+        }
     }
 }
 
 #[test]
-fn a_retry_after_hint_in_the_last_margin_raises_the_floor_up_to_the_deadline() {
+fn a_retry_after_hint_in_the_last_margin_raises_the_floor_up_to_the_last_attempt() {
     let with_hint = |hint, word| {
         deadline_retry_wait(
             30_000,
@@ -330,10 +348,24 @@ fn a_retry_after_hint_in_the_last_margin_raises_the_floor_up_to_the_deadline() {
     // The larger of the floor draw and the hint.
     assert_eq!(with_hint(1_000, 1_501), Some(1_000));
     assert_eq!(with_hint(1_000, 1_500), Some(2_000));
-    assert_eq!(with_hint(14_999, 1_500), Some(14_999));
-    // A hint that ends at or after the deadline: no further attempt.
-    assert_eq!(with_hint(15_000, 1_501), None);
-    assert_eq!(with_hint(60_000, 1_501), None);
+    assert_eq!(with_hint(14_000, 1_500), Some(14_000));
+    assert_eq!(with_hint(14_500, 1_501), Some(14_500));
+    // A hint that ends within 0.5 s of the deadline, or past it, leaves one
+    // last attempt 0.5 s before the deadline.
+    for hint in [14_501, 14_999, 15_000, 60_000] {
+        assert_eq!(with_hint(hint, 1_501), Some(14_500), "hint {hint}");
+    }
+    // The floor wins when it ends later than that last attempt: 1.2 s left,
+    // the last attempt bound is 700 ms and the floor covers [500, 1_199].
+    let late =
+        |word| deadline_retry_wait(0, Some(60_000), Some(1_200), &mut Scripted::new(&[word]));
+    assert_eq!(late(699), Some(1_199));
+    assert_eq!(late(700), Some(700));
+    // After the last attempt fails, 0.5 s is left: no further attempt.
+    assert_eq!(
+        deadline_retry_wait(0, Some(60_000), Some(500), &mut Scripted::new(&[])),
+        None
+    );
 }
 
 #[test]
@@ -353,6 +385,48 @@ fn failing_retries_in_the_last_margin_stay_spread_and_bounded() {
         }
         assert!((1..=500).contains(&remaining), "{remaining} ms left");
         assert!((9..=30).contains(&attempts), "{attempts} attempts");
+    }
+}
+
+#[test]
+fn a_long_hint_leaves_exactly_one_last_attempt() {
+    // Every in-window failure carries a hint of 15 s or more: the retry
+    // after the first in-window attempt is the last one, 0.5 s before the
+    // deadline.
+    for hint in [15_000, 30_000, 60_000] {
+        let mut remaining = RETRY_DEADLINE_MARGIN_MS;
+        let mut starts = vec![remaining];
+        while let Some(wait) =
+            deadline_retry_wait(0, Some(hint), Some(remaining), &mut SplitMix(hint))
+        {
+            remaining -= wait;
+            starts.push(remaining);
+        }
+        assert_eq!(starts, [15_000, 500]);
+    }
+}
+
+#[test]
+fn at_most_one_retry_starts_in_the_last_floor_minimum() {
+    // Mixed hints, including none and ones past the deadline.
+    for seed in 0..256 {
+        let mut rng = SplitMix(seed);
+        let mut remaining = RETRY_DEADLINE_MARGIN_MS;
+        let mut late_starts = 0;
+        loop {
+            let word = rng.next_u64();
+            let hint = (!word.is_multiple_of(3)).then_some(word % 20_000);
+            let Some(wait) = deadline_retry_wait(0, hint, Some(remaining), &mut rng) else {
+                break;
+            };
+            assert!(wait >= DEADLINE_RETRY_FLOOR_MIN_MS && wait < remaining);
+            remaining -= wait;
+            if remaining <= DEADLINE_RETRY_FLOOR_MIN_MS {
+                late_starts += 1;
+            }
+        }
+        assert!(remaining > 0 && remaining <= DEADLINE_RETRY_FLOOR_MIN_MS);
+        assert_eq!(late_starts, 1);
     }
 }
 
@@ -398,26 +472,27 @@ proptest! {
 
     #[test]
     fn a_deadline_retry_never_spins_in_the_margin(
-        wait in any::<u64>(),
+        loop_wait in any::<u64>(),
         hint in proptest::option::of(0_u64..=60_000),
         remaining in proptest::option::of(prop_oneof![0_u64..=20_000, any::<u64>()]),
         seed in any::<u64>(),
     ) {
-        let next = deadline_retry_wait(wait, hint, remaining, &mut SplitMix(seed));
+        let next = deadline_retry_wait(loop_wait, hint, remaining, &mut SplitMix(seed));
+        let hint = hint.unwrap_or(0);
         match remaining {
             Some(remaining) if remaining <= RETRY_DEADLINE_MARGIN_MS => {
-                if let Some(next) = next {
+                if remaining <= DEADLINE_RETRY_FLOOR_MIN_MS {
+                    prop_assert_eq!(next, None);
+                } else {
+                    let next = next.unwrap();
+                    let last_attempt = remaining - DEADLINE_RETRY_FLOOR_MIN_MS;
                     prop_assert!(next >= DEADLINE_RETRY_FLOOR_MIN_MS);
                     prop_assert!(next < remaining);
-                    prop_assert!(next >= hint.unwrap_or(0));
-                    prop_assert!(next <= DEADLINE_RETRY_FLOOR_MAX_MS.max(hint.unwrap_or(0)));
-                } else {
-                    prop_assert!(
-                        remaining <= DEADLINE_RETRY_FLOOR_MIN_MS || hint.unwrap_or(0) >= remaining
-                    );
+                    prop_assert!(next >= hint.min(last_attempt));
+                    prop_assert!(next <= DEADLINE_RETRY_FLOOR_MAX_MS.max(hint.min(last_attempt)));
                 }
             }
-            _ => prop_assert_eq!(next, Some(clamp_retry_wait(wait, remaining))),
+            _ => prop_assert_eq!(next, Some(clamp_retry_wait(loop_wait.max(hint), remaining))),
         }
     }
 

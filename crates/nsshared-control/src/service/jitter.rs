@@ -119,40 +119,45 @@ pub const fn clamp_retry_wait(wait_ms: u64, min_remaining_ms: Option<u64>) -> u6
 ///
 /// Applies to every retry that [`clamp_retry_wait`] bounds: runtime
 /// heartbeats, publisher `LeaseRefresh`, consumer permit renewals and the
-/// steps of a rebind. `wait_ms` is the loop's wait: the larger of the backoff
-/// draw and the clamped `Retry-After` hint, or the loop cap. `retry_after_ms`
-/// is the clamped hint of the failure, if any. `min_remaining_ms` is as for
-/// [`clamp_retry_wait`].
+/// steps of a rebind. `loop_wait_ms` is the loop's own wait before any hint:
+/// the backoff draw or the fixed delay, within the loop cap. `retry_after_ms`
+/// is the clamped `Retry-After` hint of the failure, if any.
+/// `min_remaining_ms` is as for [`clamp_retry_wait`].
 ///
 /// With no carried deadline, or more than [`RETRY_DEADLINE_MARGIN_MS`] left,
-/// the result is `clamp_retry_wait(wait_ms, min_remaining_ms)` and nothing is
-/// drawn. With that margin or less left, a floor is drawn uniformly from
-/// `[DEADLINE_RETRY_FLOOR_MIN_MS, DEADLINE_RETRY_FLOOR_MAX_MS]`, both ends
-/// included, narrowed so it ends before the deadline, and the result is the
-/// larger of the floor and `retry_after_ms`, whatever `wait_ms` is. Fast
-/// failures therefore do not retry back to back. The result is `None` when
-/// [`DEADLINE_RETRY_FLOOR_MIN_MS`] or less remains, or when the hint ends at
-/// or after the deadline: the client starts no further attempt for that
-/// deadline.
+/// the result is `clamp_retry_wait(max(loop_wait_ms, retry_after_ms),
+/// min_remaining_ms)` and nothing is drawn.
+///
+/// With that margin or less left, `loop_wait_ms` is ignored. A floor is drawn
+/// uniformly from `[DEADLINE_RETRY_FLOOR_MIN_MS, DEADLINE_RETRY_FLOOR_MAX_MS]`,
+/// both ends included, narrowed to end at least 1 ms before the deadline. The
+/// result is the larger of the floor and the hint, with the hint bounded at
+/// [`DEADLINE_RETRY_FLOOR_MIN_MS`] before the deadline. A hint that ends
+/// later therefore still leaves one last attempt at that bound, or after the
+/// floor if it ends later. The result is `None` when
+/// [`DEADLINE_RETRY_FLOOR_MIN_MS`] or less remains, so at most one retry
+/// starts in that last stretch and none at or after the deadline.
 #[must_use]
 pub fn deadline_retry_wait<R: Rng + ?Sized>(
-    wait_ms: u64,
+    loop_wait_ms: u64,
     retry_after_ms: Option<u64>,
     min_remaining_ms: Option<u64>,
     rng: &mut R,
 ) -> Option<u64> {
+    let hint = retry_after_ms.unwrap_or(0);
     let Some(remaining) = min_remaining_ms.filter(|r| *r <= RETRY_DEADLINE_MARGIN_MS) else {
-        return Some(clamp_retry_wait(wait_ms, min_remaining_ms));
+        return Some(clamp_retry_wait(loop_wait_ms.max(hint), min_remaining_ms));
     };
-    // The narrowed floor ends at least 1 ms before the deadline.
-    let top = DEADLINE_RETRY_FLOOR_MAX_MS.min(remaining.saturating_sub(1));
-    if top < DEADLINE_RETRY_FLOOR_MIN_MS {
+    if remaining <= DEADLINE_RETRY_FLOOR_MIN_MS {
         return None;
     }
+    // The narrowed floor ends at least 1 ms before the deadline.
+    let top = DEADLINE_RETRY_FLOOR_MAX_MS.min(remaining - 1);
     let floor =
         DEADLINE_RETRY_FLOOR_MIN_MS + uniform_inclusive(top - DEADLINE_RETRY_FLOOR_MIN_MS, rng);
-    let wait = floor.max(retry_after_ms.unwrap_or(0));
-    (wait < remaining).then_some(wait)
+    // The last attempt starts no later than the floor minimum before the deadline.
+    let last_attempt = remaining - DEADLINE_RETRY_FLOOR_MIN_MS;
+    Some(floor.max(hint.min(last_attempt)))
 }
 
 /// Draws a uniform value in `[0, bound]` without modulo bias.
