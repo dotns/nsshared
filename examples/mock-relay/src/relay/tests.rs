@@ -373,6 +373,39 @@ fn data_over_budget_gets_status_2() {
 }
 
 #[test]
+fn default_data_budget_forwards_25_mib_bursts_and_12_5_mib_per_second() {
+    // Maximum-size DATA packets are 2048 bytes on the wire: a 25 MiB burst is 12800 of
+    // them, one second refills 6400; the 20000-packet burst is not the binding limit.
+    const BURST: usize = 12_800;
+    const REFILL: usize = 6_400;
+    let mut h = Harness::new();
+    let (a, b) = (node(1), node(2));
+    h.connect(&a, udp(1), 1, 0);
+    h.connect(&b, udp(2), 1, 0);
+    let to_b = data_packet(
+        a.node_id(),
+        b.node_id(),
+        &vec![0x55; nsshared_relay::constants::MAX_RELAY_DATA_BODY_BYTES],
+    )
+    .unwrap();
+    assert_eq!(
+        to_b.len(),
+        nsshared_relay::constants::MAX_RELAY_PACKET_BYTES
+    );
+    for _ in 0..BURST {
+        single(h.send(1, udp(1), &to_b), udp(2));
+    }
+    let got = status(h.send(1, udp(1), &to_b), udp(1), a.node_id());
+    assert_eq!(got.status, StatusCode::RateLimited);
+    for _ in 0..REFILL {
+        single(h.send(2, udp(1), &to_b), udp(2));
+    }
+    let got = status(h.send(2, udp(1), &to_b), udp(1), a.node_id());
+    assert_eq!(got.status, StatusCode::RateLimited);
+    assert_eq!(h.reason(Reason::RateLimited), 2);
+}
+
+#[test]
 fn handshake_initiations_over_budget_get_status_2() {
     let mut config = RelayConfig::new(relay_id());
     config.limits.handshake_initiations = RateLimit {
