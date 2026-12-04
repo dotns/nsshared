@@ -15,10 +15,10 @@ mod snapshot;
 
 pub use contract::*;
 pub use jitter::{
-    CONSUMER_REBIND_WINDOW_MS, GATEWAY_REBIND_WINDOW_MS, PUBLISHER_REBIND_WINDOW_MS,
-    REBIND_PERMIT_MARGIN_MS, RETRY_BACKOFF_BASE_MS, RETRY_BACKOFF_DEFAULT_CAP_MS,
-    RETRY_DEADLINE_MARGIN_MS, RebindRole, clamp_retry_wait, epoch_rebind_delay,
-    full_jitter_backoff,
+    CONSUMER_REBIND_WINDOW_MS, DEADLINE_RETRY_FLOOR_MAX_MS, DEADLINE_RETRY_FLOOR_MIN_MS,
+    GATEWAY_REBIND_WINDOW_MS, PUBLISHER_REBIND_WINDOW_MS, REBIND_PERMIT_MARGIN_MS,
+    RETRY_BACKOFF_BASE_MS, RETRY_BACKOFF_DEFAULT_CAP_MS, RETRY_DEADLINE_MARGIN_MS, RebindRole,
+    clamp_retry_wait, deadline_retry_wait, epoch_rebind_delay, full_jitter_backoff,
 };
 pub use lease_batch::select_lease_batch;
 pub use message::*;
