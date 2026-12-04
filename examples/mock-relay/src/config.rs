@@ -25,9 +25,9 @@ pub struct Limits {
     pub max_sessions: usize,
     /// Maximum provisional registrations per source IP.
     pub provisional_per_ip: usize,
-    /// Forwarded DATA packets per sender.
+    /// Forwarded DATA packets per sender; default [`DATA_PACKETS_PER_NODE`].
     pub data_packets: RateLimit,
-    /// Forwarded DATA bytes per sender, header included.
+    /// Forwarded DATA bytes per sender, header included; default [`DATA_BYTES_PER_NODE`].
     pub data_bytes: RateLimit,
     /// Forwarded WireGuard handshake initiations per destination (quick-v2 §8.4).
     pub handshake_initiations: RateLimit,
