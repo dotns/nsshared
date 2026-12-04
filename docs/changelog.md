@@ -6,14 +6,20 @@ steps of a rebind no longer retry at once there, which repeated a fast failure
 such as a refused connection back to back until the deadline. Between attempts
 they wait a floor drawn uniformly from 0.5 to 2 seconds
 (`DEADLINE_RETRY_FLOOR_MIN_MS`, `DEADLINE_RETRY_FLOOR_MAX_MS`), narrowed to end
-before the deadline, or the clamped `Retry-After` hint when it is longer. No
-attempt starts at or after the deadline. When 0.5 seconds or less remain, or
-the hint reaches the deadline, no further attempt starts and the deadline
-lapses under its own rules. The first attempt in that window still starts no
-later than 15 seconds before the deadline. `deadline_retry_wait` returns this
-wait, or `None` for no further attempt, and `clamp_retry_wait` outside the
-window. The spec section "Deadline bound on retry waits" states the rule. The
-API is additive within the unreleased 0.28.0. No wire bytes or vectors change.
+before the deadline, or the clamped `Retry-After` hint when it is longer. The
+hint is bounded at 0.5 seconds before the deadline, so a hint that ends later
+still leaves one last attempt there instead of letting the deadline lapse.
+After a failure with 0.5 seconds or less left, no further attempt starts for
+that deadline. A loop that keeps several deadlines alive then waits for that
+deadline to pass and continues against the next one. A retry scheduled before
+the window still starts no later than 15 seconds before the deadline.
+`deadline_retry_wait` takes the loop's own wait and the hint separately and
+returns the wait, or `None` for no further attempt. Outside the window it
+returns `clamp_retry_wait` of the larger of the two. The spec section
+"Deadline bound on retry waits" states the rule, including that an authority
+whose maximum hint is 15 seconds or more ends in-window retries except the
+last attempt. The API is additive within the unreleased 0.28.0. No wire bytes
+or vectors change.
 
 ## 2026-12-03 [feature]
 
