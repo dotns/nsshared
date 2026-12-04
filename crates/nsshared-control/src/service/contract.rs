@@ -7,8 +7,6 @@ use nsshared_codec::cbor::value::{Value, ValueError, decode_canonical, encode_ca
 
 mod body;
 
-pub(crate) use body::ERROR_CODES;
-
 pub(super) const LEASE_BOUND_FIELD: &str = "max_lease_ms";
 pub(super) const STREAM_ATTESTATION_FIELD: &str = "stream_attestation";
 

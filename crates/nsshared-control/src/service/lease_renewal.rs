@@ -7,7 +7,7 @@
 //! classification, the `Unrenew` rule and the timing rules.
 
 use super::{
-    ERROR_CODES, LONG_LEASE_CAPABILITY, LeaseRefusalAction, PUBLISHER_NOT_READY,
+    LONG_LEASE_CAPABILITY, LeaseRefusalAction, MAX_LEASE_MS, PUBLISHER_NOT_READY,
     RUNTIME_BIND_V2_CAPABILITY, classify_lease_refusal,
 };
 
@@ -25,9 +25,33 @@ pub const MAX_RENEWAL_ITEMS: usize = 1024;
 pub const MAX_RENEWAL_GROUPS: usize = 64;
 /// Largest number of consumer items, and of publisher items, in one group.
 pub const MAX_RENEWAL_GROUP_ITEMS: usize = 256;
-/// A Service not renewed by any path is sent in a `lease.acquire` once less
-/// than this lifetime remains on its permit, in milliseconds.
+/// Upper bound of the safety-net lifetime, reached by leases issued for
+/// 105 seconds or more, in milliseconds ([`renewal_safety_net_bound`]).
 pub const RENEWAL_SAFETY_NET_MS: u64 = 60_000;
+/// Time the renewal path has after a lease's renewal time before the safety
+/// net can become due, in milliseconds ([`renewal_safety_net_bound`]).
+pub const RENEWAL_SAFETY_NET_GRACE_MS: u64 = 15_000;
+/// Largest renewal delay of a long lease, in milliseconds: the 30-second cap
+/// of `base_delay = min(remaining / 2, 30 s)`.
+const LONG_RENEWAL_DELAY_CAP_MS: u64 = 30_000;
+/// The Service-specific lease refusal codes of a renewal item, in consumer
+/// and publisher lists. A consumer item may also carry
+/// `publisher-not-ready`.
+///
+/// They are the outcomes of deciding one held lease: the group's session,
+/// that Service's snapshot, listener, proposal or port, its grant's expiry and
+/// an inconsistent state found for it. Codes about facts the whole heartbeat
+/// shares (encoding, signer, runtime, epoch, stream attestation, storage or
+/// authority availability, counters, scope) are never item codes.
+pub const RENEWAL_REFUSAL_CODES: &[&str] = &[
+    "stale-session",
+    "stale-snapshot",
+    "stale-listener",
+    "stale-proposal",
+    "state-inconsistent",
+    "port-unavailable",
+    "lease-expired",
+];
 /// A caller may send the heartbeat early when its timer would be later than
 /// this after a due renewal, in milliseconds.
 pub const RENEWAL_HEARTBEAT_LATENESS_MS: u64 = 2_000;
@@ -48,7 +72,7 @@ pub enum RenewalCode {
     Acquire,
     /// `reproof`: publisher only; the listener needs a `LeaseRefresh`.
     Reproof,
-    /// An M6 lease refusal code ([`renewal_refusal_code`]).
+    /// A Service-specific lease refusal code ([`RENEWAL_REFUSAL_CODES`]).
     Refused(&'static str),
 }
 
@@ -87,16 +111,17 @@ impl RenewalCode {
 /// Returns the refusal code an item of a consumer (`publisher = false`) or
 /// publisher list may carry, as a static string, or `None`.
 ///
-/// The codes are the M6 lease refusal codes of a typed `lease.result`.
-/// `publisher-not-ready` is a consumer refusal. The stream attestation codes
-/// are not item codes: a heartbeat answers them as the Node liveness refusal
-/// `attestation_required`.
+/// The codes are [`RENEWAL_REFUSAL_CODES`], and `publisher-not-ready` in a
+/// consumer list.
 #[must_use]
 pub fn renewal_refusal_code(code: &str, publisher: bool) -> Option<&'static str> {
     if !publisher && code == PUBLISHER_NOT_READY {
         return Some(PUBLISHER_NOT_READY);
     }
-    ERROR_CODES.iter().copied().find(|known| *known == code)
+    RENEWAL_REFUSAL_CODES
+        .iter()
+        .copied()
+        .find(|known| *known == code)
 }
 
 /// Caller action for one item of a validated renewal result.
@@ -118,7 +143,9 @@ pub enum RenewalAction {
 /// `NodeHeartbeatResponse::receipt_for`.
 ///
 /// A refused item is classified with [`classify_lease_refusal`], exactly as
-/// the same code in a `lease.results` item, and affects that Service only.
+/// the same code in a `lease.results` item, and affects that Service only:
+/// `stale-session` gives `RebindIfAttributable` and every other item refusal
+/// gives `Fence`.
 /// A request-level outcome of the heartbeat, such as a Node liveness
 /// refusal, renews no item and is not classified here.
 #[must_use]
@@ -212,6 +239,8 @@ impl<K: Eq> RenewalSupport<K> {
 
     /// Applies `Unrenew` for `scope`: an unsigned HTTP 4xx answered a
     /// heartbeat with a renewal section, or `receipt_for` returned `Unrenew`.
+    /// Any unsigned 4xx counts, including a proxy's 413 or 429: it costs
+    /// renewal for this scope only.
     ///
     /// Withdraws support until a different scope is verified and returns
     /// `true`. An answer from a scope that is no longer current changes
@@ -232,14 +261,66 @@ impl<K: Eq> RenewalSupport<K> {
     }
 }
 
-/// Whether the safety net sends a Service in a `lease.acquire` now.
+/// Whether a lease renews in the heartbeat: its last issued lifetime is over
+/// 30 seconds ([`MAX_LEASE_MS`]).
 ///
-/// `remaining_ms` is the lifetime left on the Service's permit or listener
-/// validity at `now`. Less than [`RENEWAL_SAFETY_NET_MS`] left means no path
-/// renewed it in time. The rule holds whatever the renewal state.
+/// `issued_ms` is the `remaining_ms` of the last grant or renewal the caller
+/// applied for the lease, by any path, even one that left its deadline
+/// unchanged. A lease issued for 30 seconds or less keeps the short-lease
+/// schedule through `lease.acquire` or `LeaseRefresh`, stays out of every
+/// renewal section and has no safety net.
 #[must_use]
-pub const fn renewal_safety_net_due(remaining_ms: u64) -> bool {
-    remaining_ms < RENEWAL_SAFETY_NET_MS
+pub const fn renews_in_heartbeat(issued_ms: u64) -> bool {
+    issued_ms > MAX_LEASE_MS
+}
+
+/// Returns the safety-net bound of a lease whose last issued lifetime is
+/// `issued_ms`, or `None` when it does not renew in the heartbeat.
+///
+/// The bound is `min(60 s, issued - base_delay - 15 s)`, where
+/// `base_delay = min(issued / 2, 30 s)` is the delay of its renewal time.
+/// It is 60 seconds for a lease issued for 105 seconds or more, 45 seconds at
+/// 90 seconds and 10 seconds at 50 seconds. When the safety net becomes due,
+/// at least [`RENEWAL_SAFETY_NET_GRACE_MS`] have passed since the lease's
+/// renewal time.
+#[must_use]
+pub const fn renewal_safety_net_bound(issued_ms: u64) -> Option<u64> {
+    if !renews_in_heartbeat(issued_ms) {
+        return None;
+    }
+    let half = issued_ms / 2;
+    let base_delay = if half < LONG_RENEWAL_DELAY_CAP_MS {
+        half
+    } else {
+        LONG_RENEWAL_DELAY_CAP_MS
+    };
+    let bound = issued_ms
+        .saturating_sub(base_delay)
+        .saturating_sub(RENEWAL_SAFETY_NET_GRACE_MS);
+    Some(if bound < RENEWAL_SAFETY_NET_MS {
+        bound
+    } else {
+        RENEWAL_SAFETY_NET_MS
+    })
+}
+
+/// Whether the safety net sends a lease's Service in a `lease.acquire`, or
+/// its listener in a `LeaseRefresh`, now.
+///
+/// `remaining_ms` is the lifetime left on the permit or listener validity,
+/// and `issued_ms` the lifetime of the last grant or renewal applied for it
+/// ([`renews_in_heartbeat`]). The net is due once less than
+/// [`renewal_safety_net_bound`] remains: the lease's renewal time and its
+/// grace have passed without an applied renewal. Applying any renewal or
+/// grant resets `issued_ms` and the remaining lifetime. A renewal section
+/// still in flight does not make the net due before the bound, and does not
+/// hold it back after it.
+#[must_use]
+pub const fn renewal_safety_net_due(remaining_ms: u64, issued_ms: u64) -> bool {
+    match renewal_safety_net_bound(issued_ms) {
+        Some(bound) => remaining_ms < bound,
+        None => false,
+    }
 }
 
 /// Returns when to send the next heartbeat of a runtime that holds long leases.
@@ -248,8 +329,9 @@ pub const fn renewal_safety_net_due(remaining_ms: u64) -> bool {
 /// the earliest renewal time of the runtime's held long leases under the
 /// existing schedule, on one monotonic clock. When the timer is more than
 /// [`RENEWAL_HEARTBEAT_LATENESS_MS`] after the due time, the heartbeat is
-/// sent at the due time instead. Otherwise the timer stands. The caller
-/// attaches the renewal section to the first heartbeat sent at or after
+/// sent at the due time instead, and it replaces that timer slot: the timer
+/// restarts from it. Otherwise the timer stands. The caller attaches the
+/// renewal section to the first heartbeat sent at or after
 /// `earliest_due_ms`.
 #[must_use]
 pub const fn renewal_heartbeat_at(next_heartbeat_ms: u64, earliest_due_ms: u64) -> u64 {

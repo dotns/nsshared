@@ -332,8 +332,7 @@ pub(super) fn validate(envelope: &Envelope) -> Result<(), ContractError> {
     Ok(())
 }
 
-/// The M6 lease refusal codes a typed `lease.result` may carry.
-pub(crate) const ERROR_CODES: &[&str] = &[
+const ERROR_CODES: &[&str] = &[
     "invalid-floor-cidr",
     "invalid-floor-binding",
     "invalid-floor-order",
