@@ -1,3 +1,20 @@
+## 2026-12-04 [fix]
+
+Spread deadline-bound retries in the last 15 seconds before the deadline.
+Runtime heartbeats, publisher `LeaseRefresh`, consumer permit renewals and the
+steps of a rebind no longer retry at once there, which repeated a fast failure
+such as a refused connection back to back until the deadline. Between attempts
+they wait a floor drawn uniformly from 0.5 to 2 seconds
+(`DEADLINE_RETRY_FLOOR_MIN_MS`, `DEADLINE_RETRY_FLOOR_MAX_MS`), narrowed to end
+before the deadline, or the clamped `Retry-After` hint when it is longer. No
+attempt starts at or after the deadline. When 0.5 seconds or less remain, or
+the hint reaches the deadline, no further attempt starts and the deadline
+lapses under its own rules. The first attempt in that window still starts no
+later than 15 seconds before the deadline. `deadline_retry_wait` returns this
+wait, or `None` for no further attempt, and `clamp_retry_wait` outside the
+window. The spec section "Deadline bound on retry waits" states the rule. The
+API is additive within the unreleased 0.28.0. No wire bytes or vectors change.
+
 ## 2026-12-03 [feature]
 
 Add `SNAPSHOT_REFRESH_ON_CHANGE_CAPABILITY` (`snapshot_refresh_on_change_v1`),
