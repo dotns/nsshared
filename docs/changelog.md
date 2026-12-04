@@ -42,6 +42,21 @@ literals of these types need them; 0.28.0 is a minor release over 0.27.0.
 The four-, seven- and eight-item heartbeat and four-item receipt bytes and
 vectors are unchanged.
 
+## 2026-12-04 [feature]
+
+Raise the relay per-Node DATA defaults. `budget::DATA_BYTES_PER_NODE` becomes
+12.5 MiB/s (13107200 bytes), burst 25 MiB (26214400 bytes), from 2 MiB/s,
+burst 4 MiB, and `budget::DATA_PACKETS_PER_NODE` becomes 10000 packets/s,
+burst 20000, from 2000 / 4000. Each still applies to the sender and to the
+destination. At 2 MiB/s per sender identity the consumers behind one relay
+shared about 16 Mbit/s of inner goodput, far below a 100 Mbit/s capacity
+floor; relays are a billed path, and the unchanged global DATA budget
+(100000 packets/s, 128 MiB/s) and billing bound abuse. This is a deliberate
+deviation from the per-Node DATA row of quick-protocol §5.2.1; the module doc
+and the spec coverage table record it. The mock relay's default `Limits` take
+the new values. Relays pick them up when they move to this release. The API
+is unchanged within the unreleased 0.28.0. No wire bytes or vectors change.
+
 ## 2026-12-04 [fix]
 
 Spread deadline-bound retries in the last 15 seconds before the deadline.
