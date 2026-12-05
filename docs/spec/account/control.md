@@ -442,21 +442,42 @@ version, auth_methods, capabilities]`.
 ### Service capability discovery
 
 `service_authority_not_current.v1` (`SERVICE_AUTHORITY_NOT_CURRENT_CAPABILITY`)
-in the signed `info.get` capability list means the M6 Service authority for
-the responding endpoint is temporarily not current, for example while the
-producer waits to acquire the Service control authority lease after restart.
-A producer serving M6 Service control and implementing this signal MUST
-include it exactly while that authority is not current. In the same response
-it MUST NOT include `service_lease_long.v1` or `service_runtime_bind.v2`.
-Encoders and decoders MUST reject either combination. The signal can coexist
-with other discovery metadata, including private Service protocol support.
+in the signed `info.get` capability list means that the M6 Service authority
+that would decide this client's bind and leases is temporarily not current.
+That authority may be local or reached by forwarding.
 
-The signal is a presence-only token in the existing sorted capability list.
-Consumers that do not recognize it ignore it. There is no signed retry hint.
-If a verified response omits the signal, the capability advertisement is
-definitive for that discovery decision, including when the producer predates
-this signal. Omitted long-lease or v2 bind capabilities alone do not indicate
-a gap.
+A producer implementing the signal MUST use the bind route's authority
+selection and currentness rules. It MUST choose the signal and the two
+positive advertisements from one authority observation for each reply.
+
+- **No current serving authority.** The producer MUST include the signal and
+  MUST withhold both `service_lease_long.v1` and `service_runtime_bind.v2`.
+  This covers an acquisition gap after the preceding authority lease expires.
+- **Current serving authority.** The producer MUST omit the signal. It MAY
+  advertise the features subject to their existing wire-support requirements.
+  A standby that can forward to a current authority MUST omit the signal even
+  if it withholds both features, for example when the destination uses a
+  legacy decoder or the standby cannot verify its feature support. That reply
+  is definitive.
+- **Currentness undetermined.** If route resolution or the authority lookup
+  fails to establish currentness, the producer MUST use the existing discovery
+  failure path instead of issuing a successful signed capability decision.
+  A missing forwarding origin can prevent route resolution. Its absence alone
+  does not establish a gap.
+
+Currentness follows the route's authority lease and fencing rules. A
+selected forwarding authority whose lease still meets those rules remains
+current for discovery if a forwarding attempt fails, including when a
+crashed owner has an unexpired lease. Such failures follow the normal
+transport and bind retry rules.
+
+Encoders and decoders MUST reject the signal alongside either positive
+advertisement. The signal can coexist with other discovery metadata,
+including private Service protocol support. It is a presence-only token
+in the existing sorted capability list. Consumers that do not recognize
+it ignore it. A verified response without it is definitive for that
+discovery decision, including a reply from a producer that predates the
+signal.
 
 ## Machine tokens and key sets
 
@@ -1676,7 +1697,9 @@ is the last attempt instead, as below.
   alive lets it lapse under its own rules. A loop that keeps several
   deadlines alive, such as a rebind or a batched consumer renewal, does not
   abandon the request. It waits until that deadline passes, then computes
-  the next wait against the next carried deadline.
+  the next wait against the next carried deadline. Optional bind discovery
+  instead yields to the reserved bind window under
+  [Runtime bind evidence](#runtime-bind-evidence).
 - In the last 15 seconds, a `Retry-After` hint of 15 seconds or more always
   reaches the last-attempt bound. An authority whose maximum hint is
   15 seconds or more therefore ends every in-window retry except the last
@@ -1725,19 +1748,38 @@ authenticating that support.
 
 The caller MUST authenticate and correlate a signed `info.get` reply for
 the endpoint and authority being bound before acting on its capabilities.
-If the reply carries the [authority gap signal](#service-capability-discovery),
-the caller MUST treat it as transient and retry discovery on a paced schedule,
-using the existing backoff and deadline bound on retry waits for `info.get`.
+Each verified [authority gap signal](#service-capability-discovery) MUST
+advance the discovery retry sequence like a retryable failure. The caller
+uses the existing `info.get` backoff and deadline pacing with no delay hint.
 
-A caller without verified v2 support uses the legacy bind and its 30-second
-lease path, subject to the wait on an authority gap. If the latest verified
-response carries the signal, the caller MUST defer the v1 bind until its
-discovery budget for this bind ends. That budget is bounded by the bind
-budget and the earliest relevant carried deadline so the bind can still
-proceed. A fresh verified response without the signal ends the wait and
-allows an immediate bind-version decision based on its capabilities.
-A later discovery of v2 support MUST NOT by itself trigger replacement of
-a live bind within the same authority epoch.
+While the latest verified response carries the signal, the caller MUST
+defer the legacy bind only while a full paced discovery read still fits.
+Use a monotonic clock and compute these times before scheduling the retry.
+
+- `bind_end = min(bind_budget_end, earliest_carried_deadline)`. Use the
+  earliest still-live carried consumer permit, publisher listener validity
+  or runtime lease that depends on the bind. With no such deadline, use
+  `bind_budget_end`.
+- `discovery_end = bind_end - v1_bind_response_window`. This reserves the
+  response window needed by the v1 bind within both bounds.
+- `latest_discovery_start = discovery_end - discovery_read_window`. The
+  read window includes admission and receiving and verifying the response.
+
+The caller MUST wait for another read only if
+`now + paced_wait < latest_discovery_start`. If either subtraction leaves
+no time for the read, discovery is exhausted. After a pacing sleep and
+before sending another read, the caller MUST check the saved latest start
+against the clock again, applying any tighter bound. If the latest start
+has been reached or passed, the caller MUST skip the read. A read that
+starts in time MUST end by `discovery_end`.
+
+When discovery is exhausted with the gap still present, the caller MUST
+proceed immediately to the v1 bind under the existing bind deadline rules.
+It MUST NOT wait for a carried deadline to lapse in order to retry
+discovery. A fresh verified response without the signal ends the wait
+early and selects the bind version according to its capabilities. A later
+discovery of v2 support MUST NOT by itself trigger replacement of a live
+bind within the same authority epoch.
 
 The M6 kind `runtime.bind.v2` carries the same recovery proof and header
 conditions as `runtime.bind`. Its signed success is exclusively
