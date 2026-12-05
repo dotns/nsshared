@@ -59,6 +59,20 @@ def vectors():
                  [[0, "https://control.example/"]], None, [], [pin]]
     info = [1, cbor.encode(discovery), "realm-default", "provider", "1.0", ["auth_key"], ["node.control"]]
     emit("information", "information", info)
+    gap = "service_authority_not_current.v1"
+    gap_info = info[:-1] + [["node.control", gap, "service_control.private_service_protocols.v1"]]
+    info_content = cbor.encode([1, 1, authority, node, "info.get", 100, bytes([11]) * 16,
+                                cbor.encode(gap_info)])
+    emit("signed-information-authority-gap", "signed-information",
+         [info_content, ed25519.sign(bytes([2]) * 32, bootstrap_envelope.RESPONSE + info_content)],
+         extra=[("node", node), ("pin", pin),
+                ("signing_input", bootstrap_envelope.RESPONSE + info_content)])
+    long_lease = "service_lease_long.v1"
+    bind_v2 = "service_runtime_bind.v2"
+    emit("information-current-authority", "information", info[:-1] + [["node.control", long_lease, bind_v2]])
+    for name, cap in [("long-lease", long_lease), ("bind-v2", bind_v2)]:
+        emit("information-authority-gap-with-" + name, "information-conflict",
+             info[:-1] + [["node.control", gap, cap]], "field")
     emit("information-bad-method", "information", info[:5] + [["unknown"]] + info[6:], "field")
     emit("authentication-purpose", "authentication", [1, scope, binding, "wss", ["030C1G60R30C1G60R30C1G60R3", "nodes"], None], "field")
     emit("registration-empty-credential", "registration", request[:4] + [b"", None], "field")

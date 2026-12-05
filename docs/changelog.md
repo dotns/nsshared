@@ -1,3 +1,17 @@
+## 2026-12-05 [feature]
+
+Add the signed `info.get` token `service_authority_not_current.v1` for a
+temporary M6 Service authority gap on the client's bind route. The
+information tuple keeps its existing shape. Its codec refuses the signal
+alongside `service_lease_long.v1` or `service_runtime_bind.v2`. A caller that
+recognizes the signal retries discovery only while a paced read fits before
+the reserved v1 bind response window. Bump the workspace version to 0.29.0.
+
+In the same release window, upgrade all NSD discovery responders first,
+including forwarding standbys, then upgrade ns bind consumers. Older ns
+clients ignore the token. An upgraded ns client treats a verified reply
+without the token from an older NSD responder as definitive.
+
 ## 2026-12-05 [fix]
 
 Raise the relay per-Node DATA byte budget from 12.5 to 13.5 MiB/s

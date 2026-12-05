@@ -17,6 +17,8 @@ pub const SUCCESSOR_HEAD_CAPABILITY: &str = "service_successor_head.v1";
 pub const LONG_LEASE_CAPABILITY: &str = "service_lease_long.v1";
 /// The decoding authority supports bind-instance evidence for long Service leases.
 pub const RUNTIME_BIND_V2_CAPABILITY: &str = "service_runtime_bind.v2";
+/// Signed `info.get` status indicating a temporary gap in current Service authority.
+pub const SERVICE_AUTHORITY_NOT_CURRENT_CAPABILITY: &str = "service_authority_not_current.v1";
 /// The authority on this bound stream accepts one runtime declaration per stream.
 ///
 /// Advertised in the signed `info.get` capability list of the same stream.
