@@ -637,6 +637,19 @@ carrier. Refusals are typed by `publication::SnapshotRefreshError`: `Contract`,
 `Envelope`, `Source`, `Encoding`, `Signer`, `Recipient`, `Attempt`, `Scope`,
 `Binding` and `Stale`.
 
+**Late hints.** If a hint's signed timestamp is older than the allowed clock
+window at receipt, the subscriber MAY use it only to trigger the existing signed
+`config.snapshot` poll for the active subscription, regardless of the producer's
+refresh-on-change declaration. The subscriber revalidates the hint at its signed
+timestamp and may use it only if every other check passes, including signature,
+replay, active subscription and current source binding. Replay uses the
+subscriber's live replay history at receipt, and the sequence must still exceed
+the last accepted sequence for that boot and attempt. If the subscriber uses the
+hint, it counts its sequence as accepted and does not record the late carrier
+in replay history. The hint itself cannot change publication state or source
+custody. Ordinary Snapshot response validation governs any publication updates
+from the poll.
+
 **Refresh on change.** A producer may declare `snapshot_refresh_on_change_v1`
 (`publication::SNAPSHOT_REFRESH_ON_CHANGE_CAPABILITY`) in its signed `info.get`
 capability list ([control](control.md#information-exchange)). The declaration is
