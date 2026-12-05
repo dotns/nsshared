@@ -239,3 +239,5 @@ Each plan is a single line linking to its detail file. All detailed information 
 - [-] [**20261202-1446-r3-subnet-lan-dns-authority Define recipient-scoped R3 Subnet LAN DNS authority**](20261202-1446-r3-subnet-lan-dns-authority.md) `2026-12-02`
 
 - [x] [**Early Service replay capability**](20261203-0212-service-replay-early-capability.md) `2026-12-03`
+
+- [x] [**20261205-1031-relay-data-rate Raise the relay per-Node DATA budget**](20261205-1031-relay-data-rate.md) `2026-12-05`

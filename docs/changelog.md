@@ -1,3 +1,13 @@
+## 2026-12-05 [fix]
+
+Raise the relay per-Node DATA byte budget from 12.5 to 13.5 MiB/s
+(14155776 B/s), with a 27 MiB burst (28311552 bytes). Counting the relay
+and tunnel headers, a 1420-byte inner MTU yields an estimated 105.5 Mbit/s
+of IPv4 TCP payload, up from 97.7 Mbit/s. Raise the packet budget by the same
+8% to 10800 packets/s with a 21600-packet burst to preserve headroom for
+full-size datagrams. The global DATA limits and the per-destination
+handshake-initiation budget retain their prior values.
+
 ## 2026-12-04 [feature]
 
 Define `service_lease_renewal.v1` (`LEASE_RENEWAL_CAPABILITY`), so a runtime
