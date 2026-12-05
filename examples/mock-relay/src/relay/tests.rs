@@ -373,11 +373,11 @@ fn data_over_budget_gets_status_2() {
 }
 
 #[test]
-fn default_data_budget_forwards_25_mib_bursts_and_12_5_mib_per_second() {
-    // Maximum-size DATA packets are 2048 bytes on the wire: a 25 MiB burst is 12800 of
-    // them, one second refills 6400; the 20000-packet burst is not the binding limit.
-    const BURST: usize = 12_800;
-    const REFILL: usize = 6_400;
+fn default_data_budget_forwards_27_mib_bursts_and_13_5_mib_per_second() {
+    // With 2048-byte DATA packets, the byte budget allows 13824 packets per burst
+    // and refills 6912 packets per second, below the packet budget.
+    const BURST: usize = 13_824;
+    const REFILL: usize = 6_912;
     let mut h = Harness::new();
     let (a, b) = (node(1), node(2));
     h.connect(&a, udp(1), 1, 0);

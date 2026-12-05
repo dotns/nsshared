@@ -1,6 +1,6 @@
 //! Production budget defaults pinned by value: quick-protocol §5.2.1 as adopted by
 //! quick-v2 §8.5, with the per-Node DATA rows raised to
-//! 12.5 MiB/s, burst 25 MiB, and 10000 packets/s, burst 20000.
+//! 13.5 MiB/s, burst 27 MiB, and 10800 packets/s, burst 21600.
 
 use nsshared_relay::budget::{
     DATA_BYTES_GLOBAL, DATA_BYTES_PER_NODE, DATA_PACKETS_GLOBAL, DATA_PACKETS_PER_NODE,
@@ -10,22 +10,23 @@ use nsshared_relay::budget::{
 const MIB: u64 = 1024 * 1024;
 
 #[test]
-fn per_node_data_defaults_allow_100_mbit_per_second() {
-    // 12.5 MiB/s = 13 107 200 B/s = 104 857 600 bit/s (just over 100 Mbit/s), burst 25 MiB.
+fn per_node_data_byte_defaults() {
     assert_eq!(
         DATA_BYTES_PER_NODE,
         RateLimit {
-            per_second: 13_107_200,
-            burst: 26_214_400,
+            per_second: 14_155_776,
+            burst: 28_311_552,
         }
     );
-    assert_eq!(DATA_BYTES_PER_NODE.per_second * 8, 100 * MIB);
-    assert_eq!(DATA_BYTES_PER_NODE.burst, 25 * MIB);
+}
+
+#[test]
+fn per_node_data_packet_defaults() {
     assert_eq!(
         DATA_PACKETS_PER_NODE,
         RateLimit {
-            per_second: 10_000,
-            burst: 20_000,
+            per_second: 10_800,
+            burst: 21_600,
         }
     );
 }
