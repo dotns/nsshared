@@ -30,7 +30,7 @@ fn control_exchange_vectors() {
         let bytes = v.hex("bytes");
         let accepted = v.get("decision") == "accepted";
         match v.get("kind") {
-            "recovery" => continue,
+            "recovery" | "signed-information" | "information-conflict" => continue,
             "registration" => assert_eq!(
                 RegistrationRequest::decode(&bytes).is_ok(),
                 accepted,
@@ -262,6 +262,100 @@ fn machine_refresh_owner_and_key_selection_boundaries() {
 }
 
 #[test]
+fn signed_information_authority_gap_roundtrips() {
+    let vectors = nsshared_testkit::vectors!("account/control/exchange");
+    let signed = vectors
+        .iter()
+        .find(|v| v.name() == "signed-information-authority-gap")
+        .unwrap();
+    let bytes = signed.hex("bytes");
+    let envelope = BootstrapEnvelope::decode(&bytes).unwrap();
+    let pins = EnvelopePins::intersect(&[signed.get("pin").to_owned()], &[]).unwrap();
+    envelope
+        .verify(&EnvelopeExpectation {
+            pins: &pins,
+            direction: EnvelopeDirection::Response,
+            recipient: IdentityKey::from_bytes(&signed.hex("node").try_into().unwrap()).unwrap(),
+            kind: INFO_GET,
+            now_seconds: 100,
+            previous_acceptance_seconds: None,
+        })
+        .unwrap();
+    assert_eq!(
+        envelope.signing_input().unwrap(),
+        signed.hex("signing_input")
+    );
+    assert_eq!(envelope.canonical().unwrap(), bytes);
+
+    let gap = InformationResponse::decode(&envelope.payload).unwrap();
+    assert_eq!(
+        gap.capabilities,
+        [
+            "node.control",
+            "service_authority_not_current.v1",
+            "service_control.private_service_protocols.v1",
+        ]
+    );
+    assert!(gap.service_authority_not_current());
+    assert_eq!(gap.canonical().unwrap(), envelope.payload);
+
+    let old_bytes = vectors
+        .iter()
+        .find(|v| v.name() == "information")
+        .unwrap()
+        .hex("bytes");
+    let old_info = InformationResponse::decode(&old_bytes).unwrap();
+    assert!(!old_info.service_authority_not_current());
+    assert_eq!(old_info.capabilities, ["node.control"]);
+    assert_eq!(old_info.canonical().unwrap(), old_bytes);
+}
+
+#[test]
+fn information_authority_gap_rejects_conflicting_capabilities_on_decode() {
+    let vectors = nsshared_testkit::vectors!("account/control/exchange");
+    let conflicts: Vec<_> = vectors
+        .iter()
+        .filter(|v| v.get("kind") == "information-conflict")
+        .collect();
+    assert_eq!(conflicts.len(), 2);
+    let accepted: Vec<_> = conflicts
+        .into_iter()
+        .filter(|v| InformationResponse::decode(&v.hex("bytes")).is_ok())
+        .map(|v| v.name())
+        .collect();
+    assert!(
+        accepted.is_empty(),
+        "decoded conflicting answers: {accepted:?}"
+    );
+}
+
+#[test]
+fn information_authority_gap_rejects_conflicting_capabilities_on_encode() {
+    let vectors = nsshared_testkit::vectors!("account/control/exchange");
+    let old_bytes = vectors
+        .iter()
+        .find(|v| v.name() == "information")
+        .unwrap()
+        .hex("bytes");
+    let mut info = InformationResponse::decode(&old_bytes).unwrap();
+    info.capabilities
+        .push("service_authority_not_current.v1".into());
+    let accepted: Vec<_> = ["service_lease_long.v1", "service_runtime_bind.v2"]
+        .into_iter()
+        .filter(|&capability| {
+            info.capabilities.push(capability.into());
+            let accepted = info.canonical().is_ok();
+            info.capabilities.pop();
+            accepted
+        })
+        .collect();
+    assert!(
+        accepted.is_empty(),
+        "encoded conflicting capabilities: {accepted:?}"
+    );
+}
+
+#[test]
 fn exact_exchange_roundtrips_and_claim_object_refusals() {
     let vectors = nsshared_testkit::vectors!("account/control/exchange");
     for v in vectors.iter().filter(|v| v.get("decision") == "accepted") {
@@ -284,10 +378,11 @@ fn exact_exchange_roundtrips_and_claim_object_refusals() {
                 .canonical()
                 .unwrap(),
             "information-request" => InformationRequest::decode(&bytes).unwrap().canonical(),
-            "information" => InformationResponse::decode(&bytes)
-                .unwrap()
-                .canonical()
-                .unwrap(),
+            "information" => {
+                let info = InformationResponse::decode(&bytes).unwrap();
+                assert!(!info.service_authority_not_current(), "{}", v.name());
+                info.canonical().unwrap()
+            }
             _ => continue,
         };
         assert_eq!(canonical, bytes, "{}", v.name());

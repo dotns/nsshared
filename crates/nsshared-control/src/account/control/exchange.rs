@@ -13,7 +13,8 @@ use crate::{
     account::node::decide_enrollment, account::publication::source_binding::MAX_SOURCE_BYTES,
     account::publication::source_binding::SignedSourceBinding,
     account::publication::source_binding::SourceEnrollmentExpectation,
-    account::publication::source_binding::SourceError, service::Id,
+    account::publication::source_binding::SourceError, service::Id, service::LONG_LEASE_CAPABILITY,
+    service::RUNTIME_BIND_V2_CAPABILITY, service::SERVICE_AUTHORITY_NOT_CURRENT_CAPABILITY,
 };
 use nsshared_codec::{cbor::CborReader, cbor::CborWriter};
 use nsshared_identity::realm::RealmId;
@@ -563,13 +564,23 @@ pub struct InformationResponse {
     pub version: String,
     /// Sorted unique supported authentication method identifiers.
     pub auth_methods: Vec<String>,
-    /// Sorted unique declared capabilities, never grants.
+    /// Sorted unique capability and status tokens, never grants.
     pub capabilities: Vec<String>,
 }
 impl InformationResponse {
+    /// Returns whether this payload carries the temporary Service authority gap signal.
+    ///
+    /// Authenticate and correlate the response before acting on the signal.
+    #[must_use]
+    pub fn service_authority_not_current(&self) -> bool {
+        self.capabilities
+            .iter()
+            .any(|capability| capability == SERVICE_AUTHORITY_NOT_CURRENT_CAPABILITY)
+    }
+
     /// Encodes information with unchanged bootstrap discovery bytes.
     /// # Errors
-    /// Refuses invalid discovery, metadata or canonical sets.
+    /// Refuses invalid discovery, metadata, canonical sets or conflicting Service capabilities.
     pub fn canonical(&self) -> Result<Vec<u8>, ExchangeError> {
         data_text(&self.provider)?;
         data_text(&self.version)?;
@@ -583,6 +594,14 @@ impl InformationResponse {
         )?;
         // Reuse enrollment's capability-set validator without a parallel syntax.
         crate::account::node::enrollment::validate_capabilities(&self.capabilities)?;
+        if self.service_authority_not_current() {
+            require(!self.capabilities.iter().any(|capability| {
+                matches!(
+                    capability.as_str(),
+                    LONG_LEASE_CAPABILITY | RUNTIME_BIND_V2_CAPABILITY
+                )
+            }))?;
+        }
         let mut out = CborWriter::default();
         out.array(7)
             .uint(SCHEMA)
@@ -602,7 +621,7 @@ impl InformationResponse {
     }
     /// Decodes signed information payload values without trusting them.
     /// # Errors
-    /// Refuses malformed or noncanonical fields and unsupported methods.
+    /// Refuses malformed or noncanonical fields, unsupported methods and conflicting Service capabilities.
     pub fn decode(bytes: &[u8]) -> Result<Self, ExchangeError> {
         let mut input = reader(bytes, 7)?;
         let discovery =
