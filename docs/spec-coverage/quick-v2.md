@@ -6,9 +6,11 @@ Specification-to-code table for the NS protocol v2 wire layer: `nsshared-identit
 
 ## Notes
 
-- **Docs pin.** Every reference is to docs commit `27a794d` (re-pinned on
-  2026-10-11 from `957de97a79f7`); line ranges are those of that commit. Read a section with
-  `git -C <docs checkout> show 27a794d:website/src/content/docs/<path>`.
+- **Docs pins.** References to `ns/quick-protocol.md` use docs commit
+  `708a35006829627cde2820b795948b5012de7847`. Other external references use
+  docs commit `27a794d` (re-pinned on 2026-10-11 from `957de97a79f7`).
+  Line ranges are for the corresponding pin. Read a section with
+  `git -C <docs checkout> show <pin>:website/src/content/docs/<path>`.
 - **Paths.** Code and test paths are relative to the repository root.
   `file.rs::name` names an item or a test function.
 - **v1 references.** `ns/quick-protocol.md` (v1) sections are covered only as
@@ -39,8 +41,8 @@ Specification-to-code table for the NS protocol v2 wire layer: `nsshared-identit
     while read -r file; do [ -f "${file}" ] || echo "missing ${file}"; done
   ```
 
-  When the docs pin moves, diff the pinned sections
-  (`git -C <docs> diff 27a794d <new> -- website/src/content/docs/ns/`)
+  When a docs pin moves, diff the pinned file
+  (`git -C <docs> diff <old> <new> -- website/src/content/docs/<path>`)
   and update the affected rows and line ranges.
 
 ## Decisions
@@ -143,7 +145,7 @@ Spec questions resolved by the protocol owner (recorded in the code docs of
 | ns/quick-v2.md §8.4 (308) | Relay reads only the first DATA byte to spot handshake initiations | `crates/nsshared-relay/src/data.rs::is_handshake_initiation`, `crates/nsshared-relay/src/data.rs::WIREGUARD_HANDSHAKE_INITIATION` | `crates/nsshared-relay/tests/relay/packet_rules.rs::handshake_initiation_is_judged_by_the_first_byte` | implemented; per-destination budget: out of scope: nsgw relay |
 | ns/quick-v2.md §8.4 (309) | Receiver drops DATA unless dst is itself and src an installed peer, then hands the stripped packet to the engine | `crates/nsshared-relay/src/data.rs::accept_relayed_data`, `crates/nsshared-relay/src/data.rs::DataRejection` | `crates/nsshared-relay/tests/relay/packet_rules.rs::relayed_data_is_accepted_for_own_destination_and_installed_source`, `crates/nsshared-relay/tests/relay/packet_rules.rs::refutation_relayed_data_checks` | implemented |
 | ns/quick-v2.md §8.5 (313) | WSS path `/ns/v2`, subprotocol `ns-relay-v2`, one packet per binary message | `crates/nsshared-relay/src/constants.rs::RELAY_WSS_PATH`, `crates/nsshared-relay/src/constants.rs::RELAY_WSS_SUBPROTOCOL` | `crates/nsshared-relay/tests/relay/packet_rules.rs::transport_constants_match_the_spec` | constants implemented; WSS transport and TLS: out of scope: nsgw relay, ns node |
-| ns/quick-v2.md §8.5 (314) | Budgets: v1 §5.2.1 defaults without the INTRO row, 29-byte header | `crates/nsshared-relay/src/budget.rs` (constants, `RateLimit`) | `crates/nsshared-relay/tests/relay/budget.rs::per_node_data_byte_defaults`, `crates/nsshared-relay/tests/relay/budget.rs::per_node_data_packet_defaults`, `crates/nsshared-relay/tests/relay/budget.rs::global_data_defaults_are_unchanged`, `crates/nsshared-relay/tests/relay/budget.rs::per_node_data_defaults_stay_within_the_global_budget` | implemented (values; per-Node DATA rows raised, see the v1 §5.2.1 row); enforcement: out of scope: nsgw relay |
+| ns/quick-v2.md §8.5 (314) | Budgets: v1 §5.2.1 defaults without the INTRO row, 29-byte header | `crates/nsshared-relay/src/budget.rs` (constants, `RateLimit`) | `crates/nsshared-relay/tests/relay/budget.rs::per_node_data_byte_defaults`, `crates/nsshared-relay/tests/relay/budget.rs::per_node_data_packet_defaults`, `crates/nsshared-relay/tests/relay/budget.rs::global_data_defaults_are_unchanged`, `crates/nsshared-relay/tests/relay/budget.rs::per_node_data_defaults_stay_within_the_global_budget` | implemented (values, see the v1 §5.2.1 row); enforcement: out of scope: nsgw relay |
 | ns/quick-v2.md §8.5 (315) | Region rules follow v1 §12.8 | see v1 §12.8 rows | see v1 §12.8 rows | see v1 §12.8 rows |
 | ns/quick-v2.md §8.5 (315) | Frame envelope `[ver = 2, type, body]`; types 1-9 unchanged | none | none | out of scope: relay (removed 2026-10-03; last in tag `v0.1.0`) |
 | ns/quick-v2.md §8.5 (315) | No `network_id`; 12-byte slots; v2 PRESENT, GONE and MARKS bodies; SNAPSHOT nests them | none | none | out of scope: relay (removed 2026-10-03; last in tag `v0.1.0`) |
@@ -190,8 +192,8 @@ Spec questions resolved by the protocol owner (recorded in the code docs of
 
 | Spec reference | Requirement | Code | Tests | Status |
 | --- | --- | --- | --- | --- |
-| ns/quick-protocol.md §5.2.1 (262-279) | Production budget defaults (minus the INTRO / INTRO_ACK row, keyed by `I`) | `crates/nsshared-relay/src/budget.rs` (constants, `RateLimit`) | `crates/nsshared-relay/tests/relay/budget.rs::per_node_data_byte_defaults`, `crates/nsshared-relay/tests/relay/budget.rs::per_node_data_packet_defaults`, `crates/nsshared-relay/tests/relay/budget.rs::global_data_defaults_are_unchanged`, `crates/nsshared-relay/tests/relay/budget.rs::per_node_data_defaults_stay_within_the_global_budget`, `examples/mock-relay/src/relay/tests.rs::default_data_budget_forwards_27_mib_bursts_and_13_5_mib_per_second` | implemented (values); deviation: forwarded DATA per sender and per destination is 10800 packets/s, burst 21600, and 13.5 MiB/s (14155776 B/s), burst 27 MiB (28311552 bytes), instead of the pinned 2000 / 4000 and 2 MiB / 4 MiB (line 274); the global DATA row is unchanged |
-| ns/quick-protocol.md §5.2.1 (256, 258, 260) | Staged charging and metering rules | none | none | out of scope: nsgw relay |
+| ns/quick-protocol.md §5.2.1 (262-279) | Production budget defaults (minus the INTRO / INTRO_ACK row, keyed by `I`) | `crates/nsshared-relay/src/budget.rs` (constants, `RateLimit`) | `crates/nsshared-relay/tests/relay/budget.rs::per_node_data_byte_defaults`, `crates/nsshared-relay/tests/relay/budget.rs::per_node_data_packet_defaults`, `crates/nsshared-relay/tests/relay/budget.rs::global_data_defaults_are_unchanged`, `crates/nsshared-relay/tests/relay/budget.rs::per_node_data_defaults_stay_within_the_global_budget`, `examples/mock-relay/src/relay/tests.rs::default_data_budget_forwards_27_mib_bursts_and_13_5_mib_per_second` | implemented (values); forwarded DATA per sender and per destination is 10800 packets/s, burst 21600, and 13.5 MiB/s (14155776 B/s), burst 27 MiB (28311552 bytes) |
+| ns/quick-protocol.md §5.2.1 (256, 258, 260, 281) | Staged charging and metering rules | none | none | out of scope: nsgw relay |
 | ns/quick-protocol.md §12.5 (758, 760-766, 768, 770, 772-783, 785, 787, 789, 791, 793-797, 799) | Header, body table, MAC and key derivation (v2: §8.1-§8.3 rows) | see quick-v2 §8.1-§8.3 rows | see quick-v2 §8.1-§8.3 rows | implemented |
 | ns/quick-protocol.md §12.5 (803) | Registration rule 1 (v2: §8.3 rule 1) | `crates/nsshared-relay/src/register.rs::check_register` | see quick-v2 §8.3 (276) row | implemented |
 | ns/quick-protocol.md §12.5 (804-813) | Registration rules 2-11: provisional state, commit, incarnation and seq tracking, TTL refresh, REFLECT, rebinding | none | none | out of scope: nsgw relay, ns node |
