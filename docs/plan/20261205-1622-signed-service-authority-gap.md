@@ -37,3 +37,9 @@ uses the caller's existing retry policy.
 ## Annotations
 
 The additive signed discovery contract was approved on 2026-12-05.
+
+The 2026-12-05 review follow-up approved scoping the signal to the client bind
+route, selecting gap and positive capabilities from one authority observation,
+and reserving the v1 response window before scheduling another discovery read.
+The changelog records the producer-first switch. The caller owns the scheduling
+calculation.
