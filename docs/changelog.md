@@ -1,3 +1,13 @@
+## 2026-12-05 [feature]
+
+Add the signed `info.get` token `service_authority_not_current.v1` for a
+temporary M6 Service authority gap. The information tuple keeps its existing
+shape. Its codec refuses the signal alongside `service_lease_long.v1` or
+`service_runtime_bind.v2`. A caller that recognizes the signal retries
+discovery within the bind budget and carried deadline before falling back
+to v1. Withholding either feature without the signal is definitive for
+that discovery decision. Bump the workspace version to 0.29.0.
+
 ## 2026-12-05 [fix]
 
 Raise the relay per-Node DATA byte budget from 12.5 to 13.5 MiB/s

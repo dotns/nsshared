@@ -439,6 +439,25 @@ version, auth_methods, capabilities]`.
 - Update-distribution metadata, optional attestation and deployment display type
   are not enrollment authority and are not carried.
 
+### Service capability discovery
+
+`service_authority_not_current.v1` (`SERVICE_AUTHORITY_NOT_CURRENT_CAPABILITY`)
+in the signed `info.get` capability list means the M6 Service authority for
+the responding endpoint is temporarily not current, for example while the
+producer waits to acquire the Service control authority lease after restart.
+A producer serving M6 Service control and implementing this signal MUST
+include it exactly while that authority is not current. In the same response
+it MUST NOT include `service_lease_long.v1` or `service_runtime_bind.v2`.
+Encoders and decoders MUST reject either combination. The signal can coexist
+with other discovery metadata, including private Service protocol support.
+
+The signal is a presence-only token in the existing sorted capability list.
+Consumers that do not recognize it ignore it. There is no signed retry hint.
+If a verified response omits the signal, the capability advertisement is
+definitive for that discovery decision, including when the producer predates
+this signal. Omitted long-lease or v2 bind capabilities alone do not indicate
+a gap.
+
 ## Machine tokens and key sets
 
 ### Machine claims
@@ -1702,8 +1721,23 @@ The decoding authority advertises `service_runtime_bind.v2`
 (`RUNTIME_BIND_V2_CAPABILITY`) in its signed `info.get` capability list.
 A routed endpoint advertises it only for a current authority that supports
 the versioned bind and declaration. Callers use the v2 bind only after
-authenticating that support. A caller without verified support uses the
-legacy bind and its existing 30-second lease path.
+authenticating that support.
+
+The caller MUST authenticate and correlate a signed `info.get` reply for
+the endpoint and authority being bound before acting on its capabilities.
+If the reply carries the [authority gap signal](#service-capability-discovery),
+the caller MUST treat it as transient and retry discovery on a paced schedule,
+using the existing backoff and deadline bound on retry waits for `info.get`.
+
+A caller without verified v2 support uses the legacy bind and its 30-second
+lease path, subject to the wait on an authority gap. If the latest verified
+response carries the signal, the caller MUST defer the v1 bind until its
+discovery budget for this bind ends. That budget is bounded by the bind
+budget and the earliest relevant carried deadline so the bind can still
+proceed. A fresh verified response without the signal ends the wait and
+allows an immediate bind-version decision based on its capabilities.
+A later discovery of v2 support MUST NOT by itself trigger replacement of
+a live bind within the same authority epoch.
 
 The M6 kind `runtime.bind.v2` carries the same recovery proof and header
 conditions as `runtime.bind`. Its signed success is exclusively
@@ -1799,13 +1833,14 @@ is 120,000 (`LONG_MAX_LEASE_MS`). Omit it to accept up to 30,000 ms
 values are invalid. A logical retry keeps the exact signed body and original
 request anchor, including this ceiling.
 
-An NSD implementing this field advertises `service_lease_long.v1` in the
-existing signed `info.get` response capability list. A capable caller includes
-the field only after authenticating that wire support for the current NSD
-endpoint and accepting the current v2 bind. Re-establish wire support after
-an endpoint, authority or epoch change. Without verified support, send the
-legacy request. This signal covers the request syntax. Each signed request
-authorizes its own response ceiling.
+A current NSD Service authority implementing this field advertises
+`service_lease_long.v1` in the existing signed `info.get` response capability
+list, subject to [Service capability discovery](#service-capability-discovery).
+A capable caller includes the field only after authenticating that wire support
+for the current NSD endpoint and accepting the current v2 bind. Re-establish
+wire support after an endpoint, authority or epoch change. Without verified
+support, send the legacy request. This signal covers the request syntax.
+Each signed request authorizes its own response ceiling.
 
 At the point of issuance, NSD caps Service grants at the lesser of the
 request's ceiling and the bound of the current admitted runtime, including

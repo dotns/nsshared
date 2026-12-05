@@ -290,3 +290,5 @@ Each task is a single line linking to its detail file. All detailed information 
 - [x] [**Early Service replay capability**](20261203-0212-service-replay-early-capability.md)
 
 - [x] [**20261205-1031-relay-data-rate Raise the relay per-Node DATA budget**](20261205-1031-relay-data-rate.md) `P2`
+
+- [x] [**20261205-1622-signed-service-authority-gap Signal a temporary Service authority gap**](20261205-1622-signed-service-authority-gap.md) `P1`
