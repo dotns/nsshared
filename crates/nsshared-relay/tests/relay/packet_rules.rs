@@ -208,7 +208,7 @@ fn refutation_bad_magic() {
 
 #[test]
 fn refutation_unknown_type() {
-    for packet_type in [0, 9, 10, 255] {
+    for packet_type in [0, 12, 13, 255] {
         let packet = raw(packet_type, NODE, RELAY_SLOT, &presence_body());
         assert_eq!(
             decode_err(&packet),
@@ -219,7 +219,7 @@ fn refutation_unknown_type() {
 
 #[test]
 fn refutation_direction_to_relay() {
-    for packet_type in [1, 3, 4, 8] {
+    for packet_type in [1, 3, 4, 8, 10] {
         let expected = RelayPacketError::Direction(RelayType::from_u8(packet_type).unwrap());
         for (src, dst) in [(RELAY_SLOT, RELAY_SLOT), (NODE, PEER), (RELAY_SLOT, NODE)] {
             let packet = raw(packet_type, src, dst, &presence_body());
@@ -236,7 +236,7 @@ fn refutation_direction_to_relay() {
 
 #[test]
 fn refutation_direction_from_relay() {
-    for packet_type in [2, 5, 7] {
+    for packet_type in [2, 5, 7, 9, 11] {
         let expected = RelayPacketError::Direction(RelayType::from_u8(packet_type).unwrap());
         for (src, dst) in [(RELAY_SLOT, RELAY_SLOT), (NODE, PEER), (NODE, RELAY_SLOT)] {
             let packet = raw(packet_type, src, dst, &[0x80]);
@@ -734,20 +734,26 @@ fn arb_body() -> impl Strategy<Value = RelayBody> {
 fn arb_packet() -> impl Strategy<Value = RelayPacket> {
     (arb_body(), nonzero_slot(), nonzero_slot()).prop_map(|(body, node, peer)| {
         let (src, dst) = match body.packet_type() {
-            RelayType::Registered | RelayType::Reflected | RelayType::Status => (RELAY_SLOT, node),
+            RelayType::Registered
+            | RelayType::Reflected
+            | RelayType::Status
+            | RelayType::GoingAway
+            | RelayType::DataEcho => (RELAY_SLOT, node),
             RelayType::Data => (node, peer),
             RelayType::Register => match &body {
                 RelayBody::Register(register) => (register.node_id(), RELAY_SLOT),
                 _ => (node, RELAY_SLOT),
             },
-            RelayType::Presence | RelayType::Reflect | RelayType::Revoke => (node, RELAY_SLOT),
+            RelayType::Presence | RelayType::Reflect | RelayType::Revoke | RelayType::DataProbe => {
+                (node, RELAY_SLOT)
+            }
         };
         RelayPacket { src, dst, body }
     })
 }
 
 fn arb_header() -> impl Strategy<Value = RelayHeader> {
-    (1..=8_u8, nonzero_slot(), nonzero_slot()).prop_map(|(packet_type, node, peer)| {
+    (1..=11_u8, nonzero_slot(), nonzero_slot()).prop_map(|(packet_type, node, peer)| {
         let packet_type = RelayType::from_u8(packet_type).unwrap();
         let (src, dst) = match packet_type.direction() {
             nsshared_relay::RelayDirection::ToRelay => (node, RELAY_SLOT),

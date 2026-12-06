@@ -13,6 +13,7 @@ pub mod budget;
 pub mod constants;
 mod crypto;
 mod data;
+mod liveness;
 mod packet;
 mod register;
 
@@ -22,6 +23,7 @@ pub use crypto::{
 pub use data::{
     DataRejection, WIREGUARD_HANDSHAKE_INITIATION, accept_relayed_data, is_handshake_initiation,
 };
+pub use liveness::{DataEcho, DataEchoResult, DataProbe, DataProbeMode, GoingAway};
 pub use packet::{
     BadRegisterSignature, MAX_RELAY_NAME_BYTES, ObservedAddr, Presence, RELAY_SLOT, Reflect,
     Reflected, Register, Registered, RelayBody, RelayDirection, RelayHeader, RelayPacket,

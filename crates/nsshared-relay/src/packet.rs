@@ -1,10 +1,12 @@
-//! Relay packet header and the eight body types (quick-v2 §8.1-§8.2, quick-protocol §12.5).
+//! Relay packet header and its body types (quick-v2 §8.1-§8.2, quick-protocol §12.5).
 
 use crate::constants::{
-    MAX_PRESENCE_TTL_SECONDS, MAX_RELAY_CONTROL_BYTES, MAX_RELAY_DATA_BODY_BYTES,
-    MAX_RELAY_PACKET_BYTES, MIN_PRESENCE_TTL_SECONDS, MIN_RELAY_DATA_BODY_BYTES,
-    RELAY_HEADER_BYTES, RELAY_MAGIC, RELAY_REGISTER_CONTEXT,
+    MAX_DATA_LIVENESS_PACKET_BYTES, MAX_GOING_AWAY_PACKET_BYTES, MAX_PRESENCE_TTL_SECONDS,
+    MAX_RELAY_CONTROL_BYTES, MAX_RELAY_DATA_BODY_BYTES, MAX_RELAY_PACKET_BYTES,
+    MIN_PRESENCE_TTL_SECONDS, MIN_RELAY_DATA_BODY_BYTES, RELAY_HEADER_BYTES, RELAY_MAGIC,
+    RELAY_REGISTER_CONTEXT,
 };
+use crate::liveness::{DataEcho, DataEchoResult, DataProbe, DataProbeMode, GoingAway};
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use nsshared_codec::cbor::{CborError, CborReader, CborWriter};
 use nsshared_identity::{
@@ -42,6 +44,12 @@ pub enum RelayType {
     Status = 7,
     /// REVOKE, node to relay.
     Revoke = 8,
+    /// GOING_AWAY, relay to node.
+    GoingAway = 9,
+    /// DATA_PROBE, node to relay.
+    DataProbe = 10,
+    /// DATA_ECHO, relay to node.
+    DataEcho = 11,
 }
 
 /// The src / dst slot rule of a relay packet type (quick-v2 §8.2).
@@ -56,8 +64,7 @@ pub enum RelayDirection {
 }
 
 impl RelayType {
-    /// Parses a type byte; `None` for an unknown type, which the relay answers with
-    /// STATUS 5 (quick-v2 §8.2).
+    /// Parses a type byte, returning `None` for an unknown type.
     #[must_use]
     pub const fn from_u8(value: u8) -> Option<Self> {
         match value {
@@ -69,6 +76,9 @@ impl RelayType {
             6 => Some(Self::Data),
             7 => Some(Self::Status),
             8 => Some(Self::Revoke),
+            9 => Some(Self::GoingAway),
+            10 => Some(Self::DataProbe),
+            11 => Some(Self::DataEcho),
             _ => None,
         }
     }
@@ -83,20 +93,25 @@ impl RelayType {
     #[must_use]
     pub const fn direction(self) -> RelayDirection {
         match self {
-            Self::Register | Self::Presence | Self::Reflect | Self::Revoke => {
+            Self::Register | Self::Presence | Self::Reflect | Self::Revoke | Self::DataProbe => {
                 RelayDirection::ToRelay
             }
-            Self::Registered | Self::Reflected | Self::Status => RelayDirection::FromRelay,
+            Self::Registered
+            | Self::Reflected
+            | Self::Status
+            | Self::GoingAway
+            | Self::DataEcho => RelayDirection::FromRelay,
             Self::Data => RelayDirection::NodeToNode,
         }
     }
 
-    /// Returns the maximum whole packet length of this type: 2048 bytes for DATA, 1200
-    /// bytes otherwise (quick-v2 §8.1).
+    /// Returns the maximum whole NSR2 packet length of this type.
     #[must_use]
     pub const fn max_packet_bytes(self) -> usize {
         match self {
             Self::Data => MAX_RELAY_PACKET_BYTES,
+            Self::GoingAway => MAX_GOING_AWAY_PACKET_BYTES,
+            Self::DataProbe | Self::DataEcho => MAX_DATA_LIVENESS_PACKET_BYTES,
             _ => MAX_RELAY_CONTROL_BYTES,
         }
     }
@@ -109,7 +124,7 @@ pub enum RelayPacketError {
     /// The packet is shorter than the 29-byte header (quick-v2 §8.1).
     #[error("relay packet of {0} bytes is shorter than the {RELAY_HEADER_BYTES}-byte header")]
     TooShort(usize),
-    /// The packet exceeds 2048 bytes, or 1200 bytes for a non-DATA type (quick-v2 §8.1).
+    /// The packet exceeds the applicable whole-packet length limit.
     #[error("relay packet of {length} bytes exceeds the {maximum}-byte limit")]
     TooLarge {
         /// Packet length in bytes.
@@ -120,7 +135,7 @@ pub enum RelayPacketError {
     /// The magic is not `NSR2` (quick-v2 §8.1).
     #[error("relay packet magic is not NSR2")]
     BadMagic,
-    /// The type byte is not 1..=8; the relay answers STATUS 5 (quick-v2 §8.2).
+    /// The type byte is unassigned.
     #[error("unknown relay packet type {0}")]
     UnknownType(u8),
     /// The src / dst slots violate the direction rule of the type (quick-v2 §8.2).
@@ -150,8 +165,7 @@ pub enum RelayPacketError {
     /// REGISTERED carries capabilities with `ack_seq != 0` (quick-v2 §8.2).
     #[error("capabilities are only allowed when ack_seq = 0, got ack_seq {0}")]
     CapabilitiesNotProvisional(u64),
-    /// A node control `seq` or REFLECTED echo is 0; sequences start at 1
-    /// (quick-v2 §8.3 rule 5, quick-protocol §12.5 rule 7).
+    /// A control, reflection or DATA liveness sequence is 0.
     #[error("seq must be at least 1")]
     ZeroSeq,
     /// The STATUS code is not 1..=6 (quick-v2 §8.2).
@@ -160,6 +174,12 @@ pub enum RelayPacketError {
     /// The REVOKE reason is not 0 or 1 (quick-v2 §8.2).
     #[error("unknown REVOKE reason {0}")]
     RevokeReason(u64),
+    /// The DATA_PROBE mode is not 0 or 1.
+    #[error("unknown DATA_PROBE mode {0}")]
+    ProbeMode(u64),
+    /// The DATA_ECHO result is not 0, 1 or 2.
+    #[error("unknown DATA_ECHO result {0}")]
+    EchoResult(u64),
     /// The `observed_addr` IP is neither 4 nor 16 bytes (quick-v2 §8.2).
     #[error("observed_addr IP of {0} bytes is neither 4 nor 16")]
     ObservedIp(usize),
@@ -622,6 +642,12 @@ pub enum RelayBody {
     Status(Status),
     /// Type 8.
     Revoke(Revoke),
+    /// Type 9.
+    GoingAway(GoingAway),
+    /// Type 10.
+    DataProbe(DataProbe),
+    /// Type 11.
+    DataEcho(DataEcho),
 }
 
 impl RelayBody {
@@ -637,6 +663,9 @@ impl RelayBody {
             Self::Data(_) => RelayType::Data,
             Self::Status(_) => RelayType::Status,
             Self::Revoke(_) => RelayType::Revoke,
+            Self::GoingAway(_) => RelayType::GoingAway,
+            Self::DataProbe(_) => RelayType::DataProbe,
+            Self::DataEcho(_) => RelayType::DataEcho,
         }
     }
 
@@ -657,6 +686,8 @@ impl RelayBody {
             Self::Presence(Presence { seq, .. })
             | Self::Reflect(Reflect { seq, .. })
             | Self::Revoke(Revoke { seq, .. }) => check_seq(*seq),
+            Self::DataProbe(DataProbe { probe_seq, .. })
+            | Self::DataEcho(DataEcho { probe_seq, .. }) => check_seq(*probe_seq),
             Self::Reflected(value) => {
                 check_seq(value.seq)?;
                 check_observed(value.observed_addr)
@@ -668,11 +699,11 @@ impl RelayBody {
                     Err(RelayPacketError::DataLength(data.len()))
                 }
             }
-            Self::Status(_) => Ok(()),
+            Self::Status(_) | Self::GoingAway(_) => Ok(()),
         }
     }
 
-    /// Writes the array of a MAC-carrying body (types 2-5 and 8): with its trailing `mac`
+    /// Writes the array of a MAC-carrying body: with its trailing `mac`
     /// for the wire, or without it as `U` of the MAC input (quick-v2 §8.3). Returns false
     /// and writes nothing for the other types.
     pub(crate) fn write_mac_body(&self, writer: &mut CborWriter, with_mac: bool) -> bool {
@@ -726,6 +757,26 @@ impl RelayBody {
                     .uint(u64::from(value.reason as u8));
                 &value.mac
             }
+            Self::GoingAway(value) => {
+                writer.array(1 + extra).uint(value.incarnation);
+                &value.mac
+            }
+            Self::DataProbe(value) => {
+                writer
+                    .array(3 + extra)
+                    .uint(value.incarnation)
+                    .uint(value.probe_seq)
+                    .uint(u64::from(value.mode as u8));
+                &value.mac
+            }
+            Self::DataEcho(value) => {
+                writer
+                    .array(3 + extra)
+                    .uint(value.incarnation)
+                    .uint(value.probe_seq)
+                    .uint(u64::from(value.result as u8));
+                &value.mac
+            }
             Self::Register(_) | Self::Data(_) | Self::Status(_) => return false,
         };
         if with_mac {
@@ -741,7 +792,10 @@ impl RelayBody {
             | Self::Presence(Presence { mac, .. })
             | Self::Reflect(Reflect { mac, .. })
             | Self::Reflected(Reflected { mac, .. })
-            | Self::Revoke(Revoke { mac, .. }) => Some(mac),
+            | Self::Revoke(Revoke { mac, .. })
+            | Self::GoingAway(GoingAway { mac, .. })
+            | Self::DataProbe(DataProbe { mac, .. })
+            | Self::DataEcho(DataEcho { mac, .. }) => Some(mac),
             Self::Register(_) | Self::Data(_) | Self::Status(_) => None,
         }
     }
@@ -753,7 +807,10 @@ impl RelayBody {
             | Self::Presence(Presence { mac, .. })
             | Self::Reflect(Reflect { mac, .. })
             | Self::Reflected(Reflected { mac, .. })
-            | Self::Revoke(Revoke { mac, .. }) => Some(mac),
+            | Self::Revoke(Revoke { mac, .. })
+            | Self::GoingAway(GoingAway { mac, .. })
+            | Self::DataProbe(DataProbe { mac, .. })
+            | Self::DataEcho(DataEcho { mac, .. }) => Some(mac),
             Self::Register(_) | Self::Data(_) | Self::Status(_) => None,
         }
     }
@@ -775,8 +832,11 @@ impl RelayBody {
             | Self::Presence(_)
             | Self::Reflect(_)
             | Self::Reflected(_)
-            | Self::Revoke(_) => {
-                let mut writer = CborWriter::with_capacity(MAX_RELAY_CONTROL_BYTES);
+            | Self::Revoke(_)
+            | Self::GoingAway(_)
+            | Self::DataProbe(_)
+            | Self::DataEcho(_) => {
+                let mut writer = CborWriter::with_capacity(self.packet_type().max_packet_bytes());
                 self.write_mac_body(&mut writer, true);
                 writer.into_bytes()
             }
@@ -879,6 +939,40 @@ impl RelayBody {
                     incarnation,
                     seq,
                     reason,
+                    mac: reader.fixed_bytes()?,
+                })
+            }
+            RelayType::GoingAway => {
+                reader.array(2)?;
+                Self::GoingAway(GoingAway {
+                    incarnation: reader.uint()?,
+                    mac: reader.fixed_bytes()?,
+                })
+            }
+            RelayType::DataProbe => {
+                reader.array(4)?;
+                Self::DataProbe(DataProbe {
+                    incarnation: reader.uint()?,
+                    probe_seq: reader.uint()?,
+                    mode: match reader.uint()? {
+                        0 => DataProbeMode::Confirmed,
+                        1 => DataProbeMode::Tentative,
+                        other => return Err(RelayPacketError::ProbeMode(other)),
+                    },
+                    mac: reader.fixed_bytes()?,
+                })
+            }
+            RelayType::DataEcho => {
+                reader.array(4)?;
+                Self::DataEcho(DataEcho {
+                    incarnation: reader.uint()?,
+                    probe_seq: reader.uint()?,
+                    result: match reader.uint()? {
+                        0 => DataEchoResult::Confirmed,
+                        1 => DataEchoResult::Tentative,
+                        2 => DataEchoResult::Indeterminate,
+                        other => return Err(RelayPacketError::EchoResult(other)),
+                    },
                     mac: reader.fixed_bytes()?,
                 })
             }
