@@ -1,3 +1,14 @@
+## 2026-12-06 [feature]
+
+Add the version-1 participant history inventory (frame kinds 13 and 14).
+Pages carry original issued custody and exact signed roster projections with
+bounded pagination, session correlation and optional first-enrollment origin
+evidence. Replay verification checks issuance and signatures for historical
+use. Document same-key, same-participant historical seal authority and exact
+acknowledgement replay. Existing seal, acknowledgement, usage report, signed
+roster and authentication-v2 encodings are unchanged. Exhaustive matches on
+`FrameKind` need both new variants. Bump the workspace version to 0.30.0.
+
 ## 2026-12-05 [feature]
 
 Add the signed `info.get` token `service_authority_not_current.v1` for a

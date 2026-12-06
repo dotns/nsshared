@@ -258,6 +258,8 @@ the `FrameKind` enum; each discriminant is the wire kind byte (`FrameKind::byte`
 | 10 | `Renewed` | renewed | issuer32, recipient32, correlation16, optional deadline: 81 or 89 |
 | 11 | `EpochRequest` | interrupted-capture recovery | issuer32, recipient32, correlation16, format_version1 (=1), owner_generation8, fenced_epoch8: 97 |
 | 12 | `EpochResult` | correlated recovery result | issuer32, recipient32, correlation16, format_version1 (=1), owner_generation8, fenced_epoch8, outcome1, result_epoch8, publication_version8, retry_not_before_unix_ms8: 122 |
+| 13 | `HistoryRequest` | participant history inventory | version 1, open or continuation, 97 or 129 bytes |
+| 14 | `HistoryPage` | correlated issued custody | version 1, 132..=1,048,576 bytes |
 
 All concatenations are in table order; identity keys undergo strict existing key
 validation. Correlations are nonzero 16-byte values. An optional deadline is tag 0
@@ -435,6 +437,106 @@ same immutable release/full resolved commit from `git.pvv.cc/nsiod/nsshared`,
 including standalone acceptance graphs; sibling paths and local patches are not
 release dependencies.
 
+### Participant history inventory
+
+The participant can open an optional history sweep at any time on its verified
+TLS session. The authenticated issuer I, recipient key K and generation G bind
+the exchange. NSD resolves the stable participant ID P from that session and
+reauthorizes every request under the allocator fence and participant lock. NSD
+checks current enrollment, issuer, participant, key, non-revocation, session
+deadline and credential validity, and requires the authenticated generation to
+still equal G. Replacement requires fresh authentication. This section does
+not change live roster delivery after enrollment or authentication.
+
+The version-1 bodies use unsigned big-endian integers and exact field widths.
+
+```text
+prefix    = I:32 || K:32 || nonce:16 || version:1 || G:8 || cursor:8
+snapshot  = P:16 || H:8 || V:8
+open      = prefix
+continue  = prefix || snapshot
+page      = prefix || snapshot || flags:1 || [origin] || count:2 || items
+origin    = I:32 || K:32 || P:16 || generation:8 || enrolled_at_unix_ms:8
+item      = e:8 || g:8 || issued_at_unix_ms:8 || valid_from_unix_ms:8
+            || valid_until_unix_ms:8 || projection_length:4 || projection
+```
+
+The nonce is nonzero and identifies one pending page exchange. G is positive.
+P is a nonzero opaque ID (the 16-byte big-endian ULID of the enrolled
+participant). In an open request the cursor is zero and P, H and V are absent.
+The authority responds with P and the current committed snapshot head (positive
+attribution epoch H and positive publication version V). The relay durably
+binds P and compares it against any previously bound participant, even on a
+fresh sweep. Continuations echo P, H and V and use the last item epoch from the
+previous incomplete page as their exclusive numeric cursor, `0 < cursor < H`.
+The authority checks that the continuation belongs to the requested snapshot.
+A page echoes I, K, G, nonce and the request cursor exactly, and echoes the full
+snapshot on continuation. Consume a matching pending exchange once and reject
+any scope mismatch. A new sweep can use a newer head. Live rosters may arrive
+before, during or after the sweep through the same session driver.
+
+The flags byte uses bit 0 for complete and bit 1 for origin present. All other
+bits are reserved and must be zero. The count fits the existing 8,192-entry
+limit, and the entire body fits the existing frame limit. NSD splits pages
+between items. Items must be in strictly increasing numeric epoch order with
+`cursor < e <= H` and `0 < g <= G`. Each item carries the original issue time,
+the original custody interval `valid_from <= issued_at < valid_until`, and the
+nonempty exact committed signed roster carrier. Only originally issued live
+custody of this P/K is listed. Withdrawals already exempt from seals are still
+exempt. A partial page has at least one item and its last epoch is below H.
+A complete page can be empty and covers the retained issued entries through H.
+This marker says nothing about lifetime delivery or numeric gaps. Cleanup may
+remove already covered entries between pages. An omitted epoch conveys no seal
+authority.
+
+The verified TLS session authenticates custody, issuance metadata and the
+origin assertion. The existing roster signature authenticates each replayed
+carrier. `HistoryPage::verify_projections` checks canonical signed bytes,
+signature, issuer, recipient, epoch, issue time, original custody validity and
+the snapshot publication bound. This history check uses neither present
+freshness nor live version floors. Preserve original generations and bytes.
+History replay never enters live admission, advances live floors, installs
+authority or submits a seal. Persist discovery progress separately from
+issued inventory, live admission and capture completeness. Record the original
+custody and monotone capture floor before exposing a live roster and persist
+each capture reservation before forwarding DATA. Keep the active epoch open.
+After generation replacement, fence and drain old capture under its original
+custody. Wait for a current-generation issuance before admitting the new head.
+
+#### First-enrollment origin
+
+An origin assertion binds I, K, P, generation 1 and the enrollment instance.
+The instance is the positive Unix millisecond timestamp recorded at first
+consumption of that enrollment secret. NSD fixes the assertion at consumption
+only if it can prove that no roster had been delivered to that custody before
+that event. A legacy record lacking that evidence or an unenrolled flag alone
+is insufficient. Omit the assertion if the fact cannot be established.
+
+NSD may send the assertion in any page, including after a live roster send
+and on a later connection, while I/K/P and generation 1 remain unchanged.
+The assertion tuple must match the page. The relay also checks the stored
+enrollment instance whenever already bound. An assertion from another instance
+or a changed participant, key, issuer or generation provides no authority.
+History is optional for older clients, whose live delivery ordering is unchanged.
+
+A relay relying on the assertion for an empty seal must have written its local
+origin anchor durably before the attested enrollment and have intact capture
+journal coverage since that anchor. Every roster delivered after enrollment,
+whether before or after the page, is then inside journal coverage. An item can
+close empty only if it explicitly appears in the inventory, the journal proves
+no admission, reservation or parts for it, and a durable fence prevents future
+capture there. Preserve closed tombstones and predecessor evidence across
+incarnations. Unproven or shared capture custody stays unknown. Without valid
+origin evidence and a pre-enrollment anchor with intact coverage, use a
+verified predecessor or set a forward baseline at current H. Older unknown
+epochs remain held.
+
+Upgrade NSD before enabling the exchange in relays. An upgraded relay that
+encounters an unsupported history operation reconnects in legacy mode, keeps
+usage delivery active and preserves existing retention holds. The relay enables
+historical seals only after a valid history exchange with the same participant
+binding. See [historical seal authority](usage.md#historical-seal-authority).
+
 ### Revocation
 
 Revocation disables authorization for subsequent authentication, renewal and report
@@ -523,6 +625,7 @@ floors.
 | Contract | Source | Public items |
 | --- | --- | --- |
 | Admission rosters and local snapshot | `crates/nsshared-control/src/account/families/relay/roster.rs` | `nsshared_control::account::relay::{Roster, SignedRoster, RosterEntry, RosterVersion, IdentityClass, AdmissionSnapshot, AdmissionSnapshotEntry, MIN_ROSTER_VALIDITY_MS, validate_admission_snapshot}` |
+| Participant history inventory | `crates/nsshared-control/src/account/families/relay/history.rs` | `nsshared_control::account::relay::{HistoryRequest, HistoryPage, HistorySnapshot, HistorySession, HistoryItem, HistoryOrigin}` |
 | Participant rosters | `crates/nsshared-control/src/account/families/relay/participant_roster.rs` | `nsshared_control::account::relay::{ParticipantRosterScope, ParticipantRosterGeneration, ParticipantRosterError, ParticipantRosterStatus, verify_participant_roster, participant_roster_status}` |
 | Participant sessions | `crates/nsshared-control/src/account/families/relay/session.rs` | `nsshared_control::account::relay::{Frame, FrameKind, MAX_FRAME_BODY, Authorization, EnrollmentProvision, PendingResponse, SessionError, exporter_context, proof_input, validate_header, credential_deadline, retained_credential_deadline}` |
 | Epoch recovery | `crates/nsshared-control/src/account/families/relay/epoch.rs` | `nsshared_control::account::relay::{EpochRequest, EpochResult, EpochOutcome, PendingEpochResponse}` |
