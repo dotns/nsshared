@@ -61,7 +61,7 @@
 
 > Historical Mesh task entries are retained as implementation records. Standalone Mesh removal is tracked in [SH-MESH-003](SH-MESH-003.md).
 
-> Updated: 2026-12-03
+> Updated: 2026-12-06
 
 ## Usage
 
@@ -292,3 +292,5 @@ Each task is a single line linking to its detail file. All detailed information 
 - [x] [**20261205-1031-relay-data-rate Raise the relay per-Node DATA budget**](20261205-1031-relay-data-rate.md) `P2`
 
 - [x] [**20261205-1622-signed-service-authority-gap Signal a temporary Service authority gap**](20261205-1622-signed-service-authority-gap.md) `P1`
+
+- [x] [**20261206-1400-relay-history-inventory Define relay history inventory**](20261206-1400-relay-history-inventory.md) `P1`

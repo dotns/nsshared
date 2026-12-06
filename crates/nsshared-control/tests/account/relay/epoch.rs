@@ -121,12 +121,12 @@ fn epoch_typed_vectors_and_constructors() {
     {
         assert!(EpochRequest::new(scope(), correlation, generation, epoch).is_err());
     }
-    for kind in [11, 12] {
+    for kind in [11, 12, 13, 14] {
         for length in [0, 1, 1_048_578, u32::MAX] {
             assert!(validate_header(length, kind).is_err());
         }
     }
-    for kind in [13, 255] {
+    for kind in [15, 255] {
         assert_eq!(FrameKind::from_byte(kind), None);
         assert!(validate_header(1, kind).is_err());
         assert!(Frame::decode(&[0, 0, 0, 1, kind]).is_err());
@@ -352,7 +352,9 @@ fn epoch_consumer_dispatch_compile_probes() {
         | FrameKind::Enroll
         | FrameKind::Enrolled
         | FrameKind::Renew
-        | FrameKind::EpochRequest => false,
+        | FrameKind::EpochRequest
+        | FrameKind::HistoryRequest
+        | FrameKind::HistoryPage => false,
     };
     assert!(authority(FrameKind::EpochRequest));
     assert!(!authority(FrameKind::EpochResult));
