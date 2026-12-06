@@ -1,5 +1,6 @@
 //! Pure participant frames and supplied-authorization checks on verified TLS.
 
+use super::history;
 use crate::{
     account::AccountError, account::MAX_BYTES, account::domains::PARTICIPANT_PROOF_DOMAIN,
     account::signing::signing_input, account::signing::verify,
@@ -43,6 +44,10 @@ pub enum FrameKind {
     EpochRequest = 11,
     /// Correlated recovery command result, never roster authority.
     EpochResult = 12,
+    /// Participant history inventory request.
+    HistoryRequest = 13,
+    /// Correlated participant history inventory page.
+    HistoryPage = 14,
 }
 
 impl FrameKind {
@@ -62,6 +67,8 @@ impl FrameKind {
             10 => Self::Renewed,
             11 => Self::EpochRequest,
             12 => Self::EpochResult,
+            13 => Self::HistoryRequest,
+            14 => Self::HistoryPage,
             _ => return None,
         })
     }
@@ -87,6 +94,8 @@ impl FrameKind {
                 | Self::Renewed
                 | Self::EpochRequest
                 | Self::EpochResult
+                | Self::HistoryRequest
+                | Self::HistoryPage
         )
     }
 }
@@ -101,7 +110,7 @@ pub enum SessionError {
     /// Unknown kind, invalid length, malformed field or trailing bytes.
     #[error("invalid participant frame")]
     Frame,
-    /// Incompatible participant answer or epoch version, including legacy answers.
+    /// Incompatible participant payload version, including legacy answers.
     #[error("incompatible participant answer version")]
     Version,
     /// Pair is not provisioned, enabled or currently valid.
@@ -235,6 +244,10 @@ pub fn validate_header(length: u32, kind: u8) -> Result<usize, SessionError> {
         Some(FrameKind::Renew) => body_len == 80,
         Some(FrameKind::EpochRequest) => body_len == 97,
         Some(FrameKind::EpochResult) => body_len == 122,
+        Some(FrameKind::HistoryRequest) => {
+            matches!(body_len, history::OPEN_BODY | history::CONTINUATION_BODY)
+        }
+        Some(FrameKind::HistoryPage) => body_len >= history::MIN_PAGE_BODY,
         None => false,
     };
     if !valid {
@@ -311,6 +324,9 @@ impl Frame {
             }
             FrameKind::EpochRequest | FrameKind::EpochResult => {
                 super::epoch::validate_body(kind, &frame.body)?;
+            }
+            FrameKind::HistoryRequest | FrameKind::HistoryPage => {
+                history::validate_body(kind, &frame.body)?;
             }
             _ => {}
         }
