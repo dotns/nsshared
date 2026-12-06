@@ -9,6 +9,7 @@ vector header and by the [spec coverage tables](../spec-coverage/quick-v2.md)).
 | --- | --- | --- |
 | [Canonical RealmId](realm-id.md) | Membership realm identifiers in text and binary positions | `nsshared_identity::realm` |
 | [Node-control](node-control.md) | Node-control v2 messages, ACK hashes and endpoint selection | `nsshared_control::node_control` |
+| [Relay liveness](relay-liveness.md) | Authenticated UDP drain notices and local DATA traversal proof | `nsshared_relay` |
 | [Account profile](account/profile.md) | Encoding rules, placement, M6 reuse, scope text and the family registry shared by every account contract | `nsshared_control::account` |
 | [Node](account/node.md) | Enrollment, identity lifecycle, normalized Node L3 form and authority, local Node naming | `nsshared_control::account::node` |
 | [Control](account/control.md) | Bootstrap discovery, signed confidential carriers, control exchanges and reports, machine tokens, signed URL requests, route commands, Node L3 status, the M6 carrier | `nsshared_control::account::control` |

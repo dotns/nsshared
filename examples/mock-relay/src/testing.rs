@@ -306,7 +306,10 @@ impl NodeSession {
             RelayBody::Register(_)
             | RelayBody::Presence(_)
             | RelayBody::Reflect(_)
-            | RelayBody::Revoke(_) => return Err(TestingError::Unexpected),
+            | RelayBody::Revoke(_)
+            | RelayBody::GoingAway(_)
+            | RelayBody::DataProbe(_)
+            | RelayBody::DataEcho(_) => return Err(TestingError::Unexpected),
         }
         Ok(decoded.body)
     }

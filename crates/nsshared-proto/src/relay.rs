@@ -5,10 +5,11 @@
 
 pub use nsshared_identity::relay_id::{MAX_RELAY_ID_BYTES, RelayId, RelayIdError};
 pub use nsshared_relay::{
-    BadRegisterSignature, DataRejection, MAX_RELAY_NAME_BYTES, ObservedAddr, Presence, RELAY_SLOT,
-    Reflect, Reflected, Register, RegisterCandidate, RegisterRejection, Registered, RelayBody,
-    RelayDirection, RelayHeader, RelayMacError, RelayPacket, RelayPacketError, RelayType, Revoke,
-    RevokeReason, SessionKey, SignerMismatch, Status, StatusCode, VerifiedRegister,
+    BadRegisterSignature, DataEcho, DataEchoResult, DataProbe, DataProbeMode, DataRejection,
+    GoingAway, MAX_RELAY_NAME_BYTES, ObservedAddr, Presence, RELAY_SLOT, Reflect, Reflected,
+    Register, RegisterCandidate, RegisterRejection, Registered, RelayBody, RelayDirection,
+    RelayHeader, RelayMacError, RelayPacket, RelayPacketError, RelayType, Revoke, RevokeReason,
+    SessionKey, SignerMismatch, Status, StatusCode, VerifiedRegister,
     WIREGUARD_HANDSHAKE_INITIATION, ZeroSharedSecret, accept_relayed_data, budget, check_register,
     derive_session_key, ephemeral_public, is_handshake_initiation,
 };

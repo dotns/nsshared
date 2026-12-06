@@ -36,3 +36,13 @@ pub const RELAY_SESSION_CONTEXT: &[u8] = b"ns/relay-session/v2";
 pub const RELAY_CTL_CONTEXT: &[u8] = b"ns/relay-ctl/v2";
 /// MAC context for relay replies, keyed by `sk` (quick-v2 §12.2).
 pub const RELAY_REPLY_CONTEXT: &[u8] = b"ns/relay-reply/v2";
+
+/// Provisional REGISTERED capability for authenticated UDP drain notices.
+pub const UDP_DRAIN_CAPABILITY: &str = "udp-drain-v1";
+/// Provisional REGISTERED capability for local DATA path probes.
+pub const DATA_ECHO_CAPABILITY: &str = "data-echo-v1";
+
+/// Maximum whole GOING_AWAY packet length in bytes.
+pub const MAX_GOING_AWAY_PACKET_BYTES: usize = 73;
+/// Maximum whole DATA_PROBE or DATA_ECHO packet length in bytes.
+pub const MAX_DATA_LIVENESS_PACKET_BYTES: usize = 83;
