@@ -81,14 +81,23 @@ healthy WSS is serving requires positive result 1 before sending the first
 PRESENCE. The echo updates only DATA evidence and grants no lease, custody
 or readiness.
 
-When a known probe-service admission failure such as temporary capture
-pressure prevents traversal on an otherwise eligible attachment, the relay
-may send result 2 using a bounded diagnostic budget. The client treats it
-as indeterminate and never advances its last positive DATA proof or
-qualifies an attachment on it. Invalid, stale, unauthorized or unnegotiated
-probes receive no echo. If the relay cannot send a bounded diagnostic reply,
-the client observes ambiguous silence. A STATUS for a liveness probe or echo
-cannot complete a sample or trigger generic status-driven recovery.
+When temporary capture or usage pressure alone blocks a valid probe on a
+still-current, otherwise eligible attachment, the relay sends a correlated
+result 2 through a bounded diagnostic output reserved independently of the
+blocked admission path. The relay may use the same output for other known
+probe-service admission failures on otherwise eligible attachments. Invalid,
+stale, unauthorized or unnegotiated probes receive no echo.
+
+An authenticated result 2 that matches an outstanding, unexpired probe
+consumes the sample without counting it as a missed traversal. Preserve the
+last positive DATA proof and defer the next episode with backoff. Repeated
+indeterminate outcomes from isolated capture or usage pressure on a live
+attachment must not trigger reselection. For a tentative UDP trial, end the
+trial before the first PRESENCE and keep healthy WSS serving.
+
+If no diagnostic arrives by the sample deadline, silence remains ambiguous.
+A STATUS for a liveness probe or echo cannot complete a sample or trigger
+generic status-driven recovery.
 
 A relay that emits `GOING_AWAY` must irreversibly drain the named confirmed
 UDP attachment. A client accepts the authenticated notice once while that
@@ -108,11 +117,15 @@ A client may send a probe only after learning `data-echo-v1` from that
 registration. The request opts the client into the corresponding echo. A relay
 may send `GOING_AWAY` to eligible confirmed UDP sessions for which it advertised
 `udp-drain-v1`. Legacy clients discard unknown kinds without a state change or a
-reply. A legacy relay may return the existing UnsupportedType STATUS (5) for an
-unknown request from a registered source. The decoder reports unknown kinds to
-the caller. With no negotiated capability, a new client keeps the existing
-presence and transport-close behavior and keeps healthy WSS serving when a
-tentative UDP candidate cannot prove traversal.
+reply. The decoder reports unknown kinds to its caller. On UDP, a legacy relay
+may return the rate-limited UnsupportedType STATUS (5) for an unknown request
+from a registered source. On WSS, relayd rc.9 and rc.12 close the connection
+with protocol error (1002) on an unknown kind before dispatch to the relay
+core. Exact-registration negotiation keeps conforming clients from sending
+DATA_PROBE to either legacy carrier because their provisional REGISTERED
+does not advertise `data-echo-v1`. With no negotiated capability, a new
+client keeps the existing presence and transport-close behavior and keeps
+healthy WSS serving when a tentative UDP candidate cannot prove traversal.
 
 ## Accounting
 
