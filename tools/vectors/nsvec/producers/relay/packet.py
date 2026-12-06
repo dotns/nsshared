@@ -26,6 +26,8 @@ TS_WINDOW_SECONDS = 120
 MIN_TTL, DEFAULT_TTL, MAX_TTL = 30, 90, 3600
 
 REGISTER, REGISTERED, PRESENCE, REFLECT, REFLECTED, DATA, STATUS, REVOKE = range(1, 9)
+GOING_AWAY, DATA_PROBE, DATA_ECHO = range(9, 12)
+LIVENESS_MAX = {GOING_AWAY: 73, DATA_PROBE: 83, DATA_ECHO: 83}
 TO_RELAY, FROM_RELAY, NODE_TO_NODE = "to-relay", "from-relay", "node-to-node"
 DIRECTION = {
     REGISTER: TO_RELAY,
@@ -36,6 +38,9 @@ DIRECTION = {
     DATA: NODE_TO_NODE,
     STATUS: FROM_RELAY,
     REVOKE: TO_RELAY,
+    GOING_AWAY: FROM_RELAY,
+    DATA_PROBE: TO_RELAY,
+    DATA_ECHO: FROM_RELAY,
 }
 
 REGISTER_CONTEXT = b"ns/relay-register/v2"
@@ -48,6 +53,9 @@ MAC_CONTEXT = {
     REVOKE: CTL_CONTEXT,
     REGISTERED: REPLY_CONTEXT,
     REFLECTED: REPLY_CONTEXT,
+    GOING_AWAY: REPLY_CONTEXT,
+    DATA_PROBE: CTL_CONTEXT,
+    DATA_ECHO: REPLY_CONTEXT,
 }
 STATUS_CODES = range(1, 7)
 # A u-coordinate of order 8 (RFC 7748 §6.1 small-order inputs give an all-zero output).
@@ -197,6 +205,9 @@ def check_body(ptype, item):
         REFLECT: (_uint, _uint, lambda v: _bytes(v, 16), lambda v: _bytes(v, 32)),
         REFLECTED: (_uint, _uint, lambda v: _bytes(v, 16), lambda v: v is not None, lambda v: _bytes(v, 32)),
         REVOKE: (_uint, _uint, _uint, lambda v: _bytes(v, 32)),
+        GOING_AWAY: (_uint, lambda v: _bytes(v, 32)),
+        DATA_PROBE: (_uint, _uint, _uint, lambda v: _bytes(v, 32)),
+        DATA_ECHO: (_uint, _uint, _uint, lambda v: _bytes(v, 32)),
     }[ptype]
     if len(item) != len(shapes) or not all(check(v) for check, v in zip(shapes, item)):
         return "schema"
@@ -206,10 +217,14 @@ def check_body(ptype, item):
             return reason
     if ptype == REVOKE and item[2] not in REVOKE_REASONS:
         return "revoke_reason"
-    return "zero_seq" if item[1] == 0 else None
+    if ptype == DATA_PROBE and item[2] not in (0, 1):
+        return "probe_mode"
+    if ptype == DATA_ECHO and item[2] not in (0, 1, 2):
+        return "echo_result"
+    return "zero_seq" if ptype != GOING_AWAY and item[1] == 0 else None
 
 
-def check_packet(data):
+def check_packet(data, *, legacy=False):
     """Decodes a whole packet structurally, no signature or MAC; returns None or the first
     violated rule (quick-v2 §8.1-§8.2, §12.1)."""
     if len(data) > MAX_PACKET_BYTES:
@@ -219,13 +234,13 @@ def check_packet(data):
     if data[:4] != MAGIC:
         return "bad_magic"
     ptype, src, dst, body = data[4], data[5:17], data[17:29], data[29:]
-    if ptype not in DIRECTION:
+    if ptype not in DIRECTION or (legacy and ptype in LIVENESS_MAX):
         return "unknown_type"
     src_zero, dst_zero = src == ZERO_SLOT, dst == ZERO_SLOT
     expected = {TO_RELAY: (False, True), FROM_RELAY: (True, False), NODE_TO_NODE: (False, False)}
     if (src_zero, dst_zero) != expected[DIRECTION[ptype]]:
         return "direction"
-    if ptype != DATA and len(data) > MAX_CONTROL_BYTES:
+    if ptype != DATA and len(data) > LIVENESS_MAX.get(ptype, MAX_CONTROL_BYTES):
         return "too_large"
     if ptype == DATA:
         return None if 1 <= len(body) <= MAX_DATA_BODY_BYTES else "data_length"
@@ -328,8 +343,8 @@ def negative(name, kind, data, reason, extra=()):
     return vector + [("expect", "reject"), ("reason", reason)]
 
 
-def negative_packet(name, data, reason):
-    actual = check_packet(data)
+def negative_packet(name, data, reason, *, legacy=False):
+    actual = check_packet(data, legacy=legacy)
     if actual != reason:
         raise AssertionError(f"negative packet {name}: expected {reason}, checker says {actual}")
     return negative(name, "packet", data, reason)
@@ -502,7 +517,7 @@ def vectors():
     out.append(negative_packet("too-short", presence_packet[: HEADER_BYTES - 1], "too_short"))
     out.append(negative_packet("header-only-presence", presence_packet[:HEADER_BYTES], "non_canonical"))
     out.append(negative_packet("unknown-type-0", flip(presence_packet, 4, PRESENCE ^ 0), "unknown_type"))
-    out.append(negative_packet("unknown-type-9", flip(presence_packet, 4, PRESENCE ^ 9), "unknown_type"))
+    out.append(negative_packet("unknown-type-9", flip(presence_packet, 4, PRESENCE ^ 9), "unknown_type", legacy=True))
     body = presence_packet[HEADER_BYTES:]
     for name, ptype, src, dst, pbody in (
         ("register-dst-not-zero", REGISTER, s.slot, s.peer_slot, s.body),
@@ -680,4 +695,68 @@ def vectors():
             "register-other-relay-name", packet(REGISTER, s.slot, ZERO_SLOT, cbor.encode(other_name)), "relay_name"
         )
     )
+    out.extend(liveness_vectors(s))
+    return out
+
+
+def liveness_vectors(s):
+    out = [registered(
+        s, "registered-liveness-capabilities", DEFAULT_TTL, observed("192.0.2.9", 41641), 0,
+        ["udp-drain-v1", "data-echo-v1"]
+    )[0]]
+    maximum_uint = (1 << 64) - 1
+    cases = (
+        ("going-away-max", GOING_AWAY, ZERO_SLOT, s.slot, maximum_uint, []),
+        ("data-probe-confirmed-max", DATA_PROBE, s.slot, ZERO_SLOT, maximum_uint,
+         [("probe_seq", maximum_uint), ("mode", 0)]),
+        ("data-echo-confirmed-max", DATA_ECHO, ZERO_SLOT, s.slot, maximum_uint,
+         [("probe_seq", maximum_uint), ("result", 0)]),
+        ("data-probe-tentative", DATA_PROBE, s.slot, ZERO_SLOT, INCARNATION,
+         [("probe_seq", 1), ("mode", 1)]),
+        ("data-echo-tentative", DATA_ECHO, ZERO_SLOT, s.slot, INCARNATION,
+         [("probe_seq", 1), ("result", 1)]),
+        ("data-echo-indeterminate", DATA_ECHO, ZERO_SLOT, s.slot, INCARNATION,
+         [("probe_seq", 1), ("result", 2)]),
+    )
+    for name, kind, src, dst, incarnation, fields in cases:
+        fields = [("incarnation", incarnation)] + fields
+        v, data = positive_packet(name, s, kind, src, dst, fields, [value for _, value in fields])
+        assert check_packet(data, legacy=True) == "unknown_type"
+        out.append(v)
+        if name.endswith("-max"):
+            assert len(data) == LIVENESS_MAX[kind]
+            out.append(negative_packet(name + "-oversize", data + b"\x00", "too_large"))
+            out.append(negative_packet(
+                name + "-wrong-direction", packet(kind, dst, src, data[HEADER_BYTES:]), "direction"
+            ))
+    for kind, name, src, dst, value_error in (
+        (DATA_PROBE, "data-probe", s.slot, ZERO_SLOT, "probe_mode"),
+        (DATA_ECHO, "data-echo", ZERO_SLOT, s.slot, "echo_result"),
+    ):
+        for suffix, seq, value, error in (
+            ("seq-zero", 0, 0, "zero_seq"),
+            ("unknown-value", 1, 3, value_error),
+        ):
+            out.append(negative_packet(
+                f"{name}-{suffix}", sealed(s.sk, kind, src, dst, [INCARNATION, seq, value]), error
+            ))
+    out.append(negative_packet("unknown-type-12", packet(12, s.slot, ZERO_SLOT, b""), "unknown_type"))
+
+    # Replaying wire packets from the old incarnation under the replacement key fails.
+    signature = ed25519.sign(s.node.seed, register_message(
+        s.record_item, INCARNATION + 1, TS, s.node_ephemeral, RELAY_NAME
+    ))
+    replacement = cbor.encode([s.record_item, INCARNATION + 1, TS, s.node_ephemeral, RELAY_NAME, signature])
+    replacement_info = session_info(
+        s.slot, INCARNATION + 1, s.node_ephemeral, s.relay_ephemeral, hashlib.sha256(replacement).digest()
+    )
+    replacement_key, _ = session_key(s.node_secret, s.relay_ephemeral, replacement_info)
+    for kind, name, src, dst, fields in (
+        (GOING_AWAY, "going-away", ZERO_SLOT, s.slot, [INCARNATION]),
+        (DATA_PROBE, "data-probe", s.slot, ZERO_SLOT, [INCARNATION, 1, 1]),
+        (DATA_ECHO, "data-echo", ZERO_SLOT, s.slot, [INCARNATION, 1, 1]),
+    ):
+        data = sealed(s.sk, kind, src, dst, fields)
+        assert check_mac(data, s.sk) is None and check_mac(data, replacement_key) == "bad_mac"
+        out.append(negative(name + "-incarnation-replay", "mac", data, "bad_mac", [("sk", replacement_key)]))
     return out

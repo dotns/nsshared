@@ -332,7 +332,12 @@ impl<R: CryptoRng> Relay<R> {
                 }
             }
             RelayBody::Data(data) => self.on_data(now, from, raw, trigger, data, out),
-            RelayBody::Registered(_) | RelayBody::Reflected(_) | RelayBody::Status(_) => {
+            RelayBody::Registered(_)
+            | RelayBody::Reflected(_)
+            | RelayBody::Status(_)
+            | RelayBody::GoingAway(_)
+            | RelayBody::DataProbe(_)
+            | RelayBody::DataEcho(_) => {
                 self.counters.reject(Reason::Unexpected);
             }
         }

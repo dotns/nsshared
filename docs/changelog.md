@@ -1,5 +1,15 @@
 ## 2026-12-06 [feature]
 
+Add authenticated NSR2 GOING_AWAY, DATA_PROBE and DATA_ECHO (types 9–11)
+and the provisional REGISTERED capabilities `udp-drain-v1` and
+`data-echo-v1`. Specify per-attachment replay checks and dedicated protocol
+budgets with zero participant accounting for liveness. Existing NSR2
+encodings and type-6 DATA accounting are unchanged. Exhaustive matches on
+`RelayType` and `RelayBody` need the new variants. Bump the workspace
+version to 0.31.0.
+
+## 2026-12-06 [feature]
+
 Add the version-1 participant history inventory (frame kinds 13 and 14).
 Pages carry original issued custody and exact signed roster projections with
 bounded pagination, session correlation and optional first-enrollment origin

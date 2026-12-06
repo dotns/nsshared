@@ -610,9 +610,9 @@ fn unknown_type_oversize_and_status_handling() {
     let session = h.connect(&a, udp(1), 1, 0);
 
     let mut unknown = session.presence(2).unwrap();
-    unknown[RELAY_MAGIC.len()] = 9;
+    unknown[RELAY_MAGIC.len()] = 12;
     let got = status(h.send(1, udp(1), &unknown), udp(1), a.node_id());
-    assert_eq!((got.type_in, got.status), (9, StatusCode::UnsupportedType));
+    assert_eq!((got.type_in, got.status), (12, StatusCode::UnsupportedType));
     // Not from a registered source: dropped.
     assert!(h.send(1, udp(2), &unknown).is_empty());
 
