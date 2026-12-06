@@ -269,8 +269,8 @@ Issuer and recipient are validated full 32-byte identity keys in
 participant custody, delivered by the pair-bound version 2 `Enrolled` or
 `Authenticated` [session answer](relay.md#frames) and persisted with enrollment
 completion and durable spool custody. Later authentication cannot relabel an old
-manifest with a newer generation. Epoch is a positive `RosterVersion` from the captured
-signed roster. A part contains the original 16-byte `ReporterIncarnation`, exact
+manifest with a newer generation. Epoch is a positive `RosterVersion` from the
+originally issued signed roster. A part contains the original 16-byte `ReporterIncarnation`, exact
 `UsageProfile` text, positive u64 sequence, zero-based index less than 8,192,
 and original 32-byte usage part digest. No field substitutes current attribution
 for historical attribution. Parts are strictly increasing by the tuple
@@ -291,7 +291,8 @@ Every identity field and part reference participates in the commitment.
 
 `RetentionSeal::validate_for(authenticated_scope, expected_generation)` validates
 the seal and refuses issuer, recipient or retained custody generation mismatch
-with `RetentionError::{Issuer, Recipient, OwnerGeneration}` respectively.
+with `RetentionError::{Issuer, Recipient, OwnerGeneration}` respectively. Supply
+the expected original generation when validating immutable historical custody.
 `validate_duplicate(previous)` accepts exact replay, rejects another identity
 (including `Epoch`), and returns `Conflict` for changed content under the same
 identity. It does not persist or replace a receipt.
@@ -323,12 +324,52 @@ and it does not assert settlement of every listed usage part.
 The producer must durably stop capture under the epoch and finish all in-flight
 aggregation before sealing. Its complete manifest includes predecessor incarnations
 and already submitted parts, surviving restart and takeover. Retrying preserves
-identical bytes. The receiver authenticates the scope, verifies retained ownership
-and signed projection, and commits the seal before acknowledging. Cleanup separately
+identical bytes. The receiver follows the historical seal authority rules below
+and commits the seal before acknowledging. Cleanup separately
 requires complete coverage of every issued recipient/custody and committed original
 historical attribution for every referenced part. A missing seal, unknown history,
 repair result, watermark or lost answer never establishes empty coverage or settlement.
 The contract itself performs no authentication, storage, cleanup or consumer changes.
+
+### Historical seal authority
+
+The verified session authenticates issuer I and recipient key K. NSD binds the
+stable participant P internally and binds the session to its authorized owner
+generation G. A seal names its original generation g and epoch e. Apply these
+rules in order.
+
+1. Validate canonical seal and relay part fields and exact I/K scope. Under the
+   allocator fence, lock the participant in canonical lock order and recheck P,
+   enrollment, issuer, non-revocation, the session deadline and the current
+   credential interval `valid_from <= now < valid_until`. For seals and
+   [history inventory](relay.md#participant-history-inventory), require the
+   session generation to equal the current G. Replacement requires reconnect
+   and reauthentication. Require `0 < g <= G` on a seal. Ordinary usage REPORT
+   admission uses its existing authorization and generation rules.
+2. Look up the retained seal by (I, K, g, e) before loading historical roster
+   rows. Its stored custody must be P. Exact replay returns the original stored
+   acknowledgement byte for byte, including after history cleanup and subsequent
+   generation changes. Changed content under that identity returns `Conflict`.
+   A different participant returns `Forbidden`. Preserve the stored custody.
+3. For first acceptance, the immutable epoch recipient set must identify exactly
+   one original non-revoked custody of P, K and g that was valid at issuance.
+   Require its exact committed projection to match issuer, recipient, epoch
+   and issue time. Missing provenance returns `UnknownMapping`. Malformed
+   storage fails closed. A different key, participant or relabeled generation
+   cannot inherit sealing authority.
+4. Compare existing receipts. Contradictory parts conflict. Missing or
+   repair-attributed parts cannot settle coverage. Store the seal, digest, exact
+   acknowledgement and P under original g. `Committed` acknowledges delivery.
+   Cleanup still requires existing coverage for all issued custody and settlement
+   of all listed parts.
+
+Historical roster and credential expiry are harmless when custody was valid
+at issuance and current authority is live. Current expiry refuses even exact
+replay. Extension or credential reenrollment for the same P/K restores
+eligibility only after fresh authentication. A different current key cannot
+submit these seals, a different participant cannot inherit them, and terminal
+revocation is irreversible. The relay retains and retries identical original
+seal bytes and durably records correlated acknowledgements.
 
 ## Usage and Node-control profile publications
 
