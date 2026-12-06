@@ -2,8 +2,7 @@
 
 use super::packet::{RelayPacket, RelayType};
 use crate::constants::{
-    MAX_RELAY_CONTROL_BYTES, RELAY_CTL_CONTEXT, RELAY_MAGIC, RELAY_REPLY_CONTEXT,
-    RELAY_SESSION_CONTEXT,
+    RELAY_CTL_CONTEXT, RELAY_MAGIC, RELAY_REPLY_CONTEXT, RELAY_SESSION_CONTEXT,
 };
 use hmac::{
     Hmac, KeyInit, Mac,
@@ -111,8 +110,8 @@ pub enum RelayMacError {
 
 impl RelayPacket {
     /// Returns the MAC input `context ‖ CBOR([magic, type, src, dst, U])`, where the
-    /// context is `ns/relay-ctl/v2` for types 3, 4, 8 and `ns/relay-reply/v2` for types
-    /// 2, 5, and `U` is the nested body array without its `mac` (quick-v2 §8.3,
+    /// context is `ns/relay-ctl/v2` for types 3, 4, 8, 10 and `ns/relay-reply/v2` for
+    /// types 2, 5, 9, 11, and `U` is the nested body array without its `mac` (quick-v2 §8.3,
     /// quick-protocol §12.5).
     ///
     /// # Errors
@@ -121,13 +120,18 @@ impl RelayPacket {
     pub fn mac_input(&self) -> Result<Vec<u8>, RelayMacError> {
         let packet_type = self.body.packet_type();
         let context = match packet_type {
-            RelayType::Presence | RelayType::Reflect | RelayType::Revoke => RELAY_CTL_CONTEXT,
-            RelayType::Registered | RelayType::Reflected => RELAY_REPLY_CONTEXT,
+            RelayType::Presence | RelayType::Reflect | RelayType::Revoke | RelayType::DataProbe => {
+                RELAY_CTL_CONTEXT
+            }
+            RelayType::Registered
+            | RelayType::Reflected
+            | RelayType::GoingAway
+            | RelayType::DataEcho => RELAY_REPLY_CONTEXT,
             RelayType::Register | RelayType::Data | RelayType::Status => {
                 return Err(RelayMacError::NoMac(packet_type));
             }
         };
-        let mut writer = CborWriter::with_capacity(MAX_RELAY_CONTROL_BYTES);
+        let mut writer = CborWriter::with_capacity(packet_type.max_packet_bytes());
         writer
             .array(5)
             .bytes(&RELAY_MAGIC)

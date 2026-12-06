@@ -294,3 +294,5 @@ Each task is a single line linking to its detail file. All detailed information 
 - [x] [**20261205-1622-signed-service-authority-gap Signal a temporary Service authority gap**](20261205-1622-signed-service-authority-gap.md) `P1`
 
 - [x] [**20261206-1400-relay-history-inventory Define relay history inventory**](20261206-1400-relay-history-inventory.md) `P1`
+
+- [x] [**20261206-1653-relay-liveness-kinds Define authenticated relay liveness kinds**](20261206-1653-relay-liveness-kinds.md) `P1`
