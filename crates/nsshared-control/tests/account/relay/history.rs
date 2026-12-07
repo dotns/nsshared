@@ -1,5 +1,6 @@
 #![allow(clippy::unwrap_used, reason = "contract fixtures")]
 
+use nsshared_control::account::AccountError;
 use nsshared_control::account::relay::Frame;
 
 #[test]
@@ -20,7 +21,7 @@ fn history_independent_frame_vectors() {
 
 use nsshared_control::account::relay::{
     FrameKind, HistoryPage, HistoryRequest, MAX_FRAME_BODY, MAX_HISTORY_ITEMS,
-    ParticipantRosterError, RosterVersion, SessionError, validate_header,
+    ParticipantRosterError, RosterVersion, SessionError, SignedRoster, validate_header,
     verify_participant_roster,
 };
 use nsshared_testkit::fixture::identity as key;
@@ -95,6 +96,32 @@ fn history_typed_frames_replay_and_origin_vectors() {
             vector.name()
         );
     }
+}
+
+#[test]
+fn history_replay_rejects_wrong_issuer() {
+    let page = HistoryPage::from_frame(&fixture("replay-issuer")).unwrap();
+    let item = &page.items[0];
+    let signed = SignedRoster::decode(&item.projection).unwrap();
+    let issuer = signed.content.issuer;
+    assert_ne!(issuer, page.session.scope.issuer);
+    let signature = signed.verify(
+        issuer,
+        page.session.scope.recipient,
+        0,
+        0,
+        item.issued_at_unix_ms,
+    );
+    assert!(
+        signature.is_ok(),
+        "wrong-issuer fixture must verify under its declared issuer: {signature:?}"
+    );
+
+    let replay = page.verify_projections();
+    assert!(
+        matches!(replay, Err(SessionError::Contract(AccountError::Authority))),
+        "expected replay issuer mismatch, got {replay:?}"
+    );
 }
 
 #[test]
