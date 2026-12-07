@@ -9,8 +9,10 @@ EXTERNAL = None
 
 
 def vectors():
-    issuer = ed25519.public_key(bytes([1]) * 32)
-    recipient = ed25519.public_key(bytes([2]) * 32)
+    issuer_seed = bytes([1]) * 32
+    recipient_seed = bytes([2]) * 32
+    issuer = ed25519.public_key(issuer_seed)
+    recipient = ed25519.public_key(recipient_seed)
     participant = bytes([3]) * 16
     nonce = bytes([6]) * 16
     out = []
@@ -27,10 +29,11 @@ def vectors():
     def origin(i=issuer, k=recipient, p=participant, g=1, enrolled=1500):
         return i + k + p + u64(g) + u64(enrolled)
 
-    def projection(epoch, issue=1000, i=issuer, k=recipient, version=None, corrupt=False):
+    def projection(epoch, issue=1000, seed=issuer_seed, k=recipient, version=None, corrupt=False):
+        i = ed25519.public_key(seed)
         content = cbor.encode([2, i, k, epoch if version is None else version,
                                epoch, issue, issue + 86_400_000, [[k, 0]]])
-        sig = ed25519.sign(bytes([1]) * 32, b"ns.account.roster.v1\0" + content)
+        sig = ed25519.sign(seed, b"ns.account.roster.v1\0" + content)
         if corrupt:
             sig = bytes([sig[0] ^ 1]) + sig[1:]
         return cbor.encode([content, sig])
@@ -100,7 +103,7 @@ def vectors():
     for name, value in [
         ("issue", item(issue=1001)), ("epoch", item(signed=projection(4))),
         ("publication", item(signed=projection(3, version=41))),
-        ("issuer", item(signed=projection(3, i=recipient))),
+        ("issuer", item(signed=projection(3, seed=recipient_seed))),
         ("recipient", item(signed=projection(3, k=issuer))),
         ("signature", item(signed=projection(3, corrupt=True))),
         ("malformed", item(signed=b"\0")),
