@@ -27,7 +27,10 @@ pub enum ErrorCode {
     /// The relay directory is invalid or not a valid update.
     #[error("invalid relay directory")]
     InvalidDirectory,
-    /// The mailbox does not exist or has been removed.
+    /// The mailbox is absent or due for removal, or a restored receive view remains
+    /// over budget after applying the supplied cursor for sizing. The latter is terminal
+    /// for a recipient whose known cursor cannot make the full view fit. The refusal
+    /// leaves the mailbox unchanged.
     #[error("unknown mailbox")]
     UnknownMailbox,
     /// The actor may not perform this operation on the mailbox.
