@@ -59,6 +59,37 @@ Here `E(n) = ceil(4n/3)` is the unpadded base64url length of `n` bytes.
 
 For `k` queued messages, the admitted view costs `129 + sum(18 + decimal_digits(seq) + E(data_len)) + max(k−1,0)` bytes. Use shared envelope/item sizing constants. The default derived raw ceiling is **12,162 B**, from `floor(3 × (16384−129−39)/4)` for two or more items, with a single item separately capped at 8192. The exact formula governs admission. For example, 8190 B and 3972 B at seq 1–2 fill the reply exactly. Open owner views use `84 + sum(66 + E(intro_len)) + max(k−1,0)` for `k` waiting candidates. Waiting lists and queues occupy different stages.
 
+## Durable mailbox replay
+
+Start `phase::MailboxReplay` with the original open request, allocated ID and
+digits, owner, and Unix timestamp. Apply each subsequent committed mailbox
+request in order with its original actor and timestamp. The replay state uses
+the original v1 limits, including 16 unacknowledged messages and 65,536 raw
+unacknowledged bytes per direction. Historical receives apply their cursor
+and lifetime effects without constructing a reply. The broker owns record and
+allocation validation, history bounds, storage, and global limits.
+
+Call `finish` with the broker's live reply budget, capped at 16,384 bytes.
+A terminal history yields no mailbox. An intermediate or final oversized view
+does not fail replay. `Mailbox::is_legacy_oversized` reports whether any current
+owner, peer, candidate, or lookup view exceeds the bound. The status can clear
+as acknowledgements or participant changes reduce those views.
+
+- A live send applies `queue_full` to growth that would leave its recipient
+  view over budget. The opposite direction can still send and receive within
+  its own budget. An open whose lookup view would exceed the budget, or a
+  join whose owner view would exceed it, returns `capacity`. A restored open
+  mailbox also refuses joins with `capacity` while its lookup view is oversized.
+- An oversized lookup view is absent from `lookup_view`. For a receive, the
+  mailbox sizes the complete view after the proposed `after` acknowledgement.
+  If it still exceeds the bound, the broker returns `unknown_mailbox`
+  immediately, including for a long poll. This refusal leaves the queue and
+  activity timestamp unchanged. A valid cursor that brings the view within
+  budget commits normally and returns the complete remaining view.
+- Replay preserves absolute expiry, inactivity timestamps, closing grace,
+  sequence counters, and cumulative limits. The broker uses `removal_due`
+  and its ordinary sweep even for a restored mailbox with hidden views.
+
 ## Decisions
 
 Transport decisions fixed for the crate scaffold (D1-D10), recorded in the
