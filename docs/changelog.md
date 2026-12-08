@@ -1,5 +1,11 @@
 ## 2026-12-08 [fix]
 
+Restore durable rendezvous v1 mailbox inputs under the historical queue rules.
+The restored mailbox applies the live reply budget to each visible view.
+Oversized views stay hidden until they fit or the mailbox is swept.
+
+## 2026-12-08 [fix]
+
 Enforce the compact rendezvous v1 reply budget before accepting mailbox
 opens, joins and sends. Shared mailbox admission and the mock broker use
 exact encoded sizes for full replies, including at lower configured budgets.

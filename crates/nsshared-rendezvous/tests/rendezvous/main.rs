@@ -5,6 +5,7 @@ mod capability;
 mod directory;
 mod error;
 mod hello;
+mod legacy_replay;
 mod mailbox;
 mod phase;
 mod registry;

@@ -11,14 +11,14 @@ use crate::{
         CLOSING_GRACE_SECONDS, INACTIVITY_SECONDS, MAX_CANDIDATES, MAX_DATA_BYTES, MAX_INTRO_BYTES,
         MAX_MAILBOX_BYTES, MAX_MAILBOX_MESSAGES, MAX_MAILBOXES, MAX_MAILBOXES_PER_ACTOR,
         MAX_MESSAGE_BYTES, MAX_PEER_REJECTS, MAX_PENDING_RECV, MAX_PENDING_RECV_PER_CONNECTION,
-        MAX_QUEUED_BYTES, MAX_REJECTED_ACTORS, MAX_TTL_SECONDS, MAX_UNACKED_MESSAGES,
-        MIN_CANDIDATES, MIN_TTL_SECONDS,
+        MAX_QUEUED_BYTES, MAX_REJECTED_ACTORS, MAX_TTL_SECONDS, MAX_UNACKED_BYTES,
+        MAX_UNACKED_MESSAGES, MAX_WAIT_MS, MIN_CANDIDATES, MIN_TTL_SECONDS,
     },
     message::{
         Admission, Digits, Found, Kind, MailboxId, MailboxMessage, MailboxView, OpenRequest, Sent,
         Stage, Waiting,
     },
-    transport::reply_size::ReplySizes,
+    transport::{Request, reply_size::ReplySizes},
 };
 use std::collections::VecDeque;
 
@@ -99,7 +99,7 @@ enum Role {
 
 /// A stored mailbox (rendezvous §5.1) with the broker bookkeeping of §5.3 and §6.
 ///
-/// Built only by [`Mailbox::open`]; changed only by the transition methods.
+/// Built by [`Mailbox::open`] or restored by [`MailboxReplay::finish`].
 #[derive(Clone, Debug)]
 pub struct Mailbox {
     id: MailboxId,
@@ -107,7 +107,7 @@ pub struct Mailbox {
     owner: Actor,
     admission: Admission,
     candidates: u8,
-    reply_budget: usize,
+    reply_budget: ReplyBudget,
     expires: u64,
     digits: Digits,
     intro: Vec<u8>,
@@ -123,6 +123,22 @@ pub struct Mailbox {
     owner_active: u64,
     peer_active: u64,
     closing: Option<Closing>,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum ReplyBudget {
+    Live(usize),
+    Replay,
+    Restored(usize),
+}
+
+impl ReplyBudget {
+    const fn limit(self) -> Option<usize> {
+        match self {
+            Self::Live(limit) | Self::Restored(limit) => Some(limit),
+            Self::Replay => None,
+        }
+    }
 }
 
 /// `closing` bookkeeping (rendezvous §5.3).
@@ -167,6 +183,24 @@ impl Mailbox {
         now: u64,
         reply_budget: usize,
     ) -> Result<Self, ErrorCode> {
+        Self::open_with_policy(
+            owner,
+            request,
+            id,
+            digits,
+            now,
+            ReplyBudget::Live(reply_budget.min(MAX_MESSAGE_BYTES)),
+        )
+    }
+
+    fn open_with_policy(
+        owner: Actor,
+        request: &OpenRequest,
+        id: MailboxId,
+        digits: Digits,
+        now: u64,
+        reply_budget: ReplyBudget,
+    ) -> Result<Self, ErrorCode> {
         if !(MIN_TTL_SECONDS..=MAX_TTL_SECONDS).contains(&request.ttl)
             || !(MIN_CANDIDATES..=MAX_CANDIDATES).contains(&request.candidates)
             || (request.admission == Admission::First && request.candidates != 1)
@@ -177,9 +211,13 @@ impl Mailbox {
         let expires = now
             .checked_add(request.ttl)
             .ok_or(ErrorCode::InvalidMessage)?;
-        let reply_budget = reply_budget.min(MAX_MESSAGE_BYTES);
-        let sizes = ReplySizes::get(ErrorCode::Capacity)?;
-        if sizes.found(&request.kind, expires, request.intro.len()) > reply_budget {
+        if let Some(limit) = reply_budget.limit()
+            && ReplySizes::get(ErrorCode::Capacity)?.found(
+                &request.kind,
+                expires,
+                request.intro.len(),
+            ) > limit
+        {
             return Err(ErrorCode::Capacity);
         }
         Ok(Self {
@@ -292,11 +330,22 @@ impl Mailbox {
         self.to_peer.bytes + self.to_owner.bytes
     }
 
-    /// The `found` reply, only while the stage is `open` and the mailbox is live
-    /// (rendezvous §5.2, §5.3). A lookup never changes the mailbox.
+    /// Whether any current view of this restored mailbox exceeds its live reply budget.
+    ///
+    /// This status follows the current views as acknowledgements drain queues and
+    /// transitions change the stage or waiting list. Lifetime is checked separately.
+    #[must_use]
+    pub fn is_legacy_oversized(&self) -> bool {
+        (self.stage == Stage::Open && !self.found_fits())
+            || !self.recv_view_fits(Role::Owner, 0)
+            || (self.peer.is_some() && !self.recv_view_fits(Role::Peer, 0))
+    }
+
+    /// The `found` reply while the stage is `open`, the mailbox is live and its
+    /// lookup reply fits (rendezvous §5.2, §5.3). A lookup never changes the mailbox.
     #[must_use]
     pub fn lookup_view(&self, now: u64) -> Option<Found> {
-        (self.stage == Stage::Open && !self.removal_due(now)).then(|| Found {
+        (self.stage == Stage::Open && !self.removal_due(now) && self.found_fits()).then(|| Found {
             id: self.id,
             kind: self.kind.clone(),
             expires: self.expires,
@@ -325,7 +374,8 @@ impl Mailbox {
     /// for an oversize intro, [`ErrorCode::NotPermitted`] for the owner or a rejected
     /// actor, [`ErrorCode::Conflict`] for a waiting candidate or the peer,
     /// [`ErrorCode::WrongStage`] outside `open`, [`ErrorCode::Capacity`] when the
-    /// waiting list is full or the changed owner view exceeds the reply budget.
+    /// waiting list is full, the changed owner view exceeds the reply budget, or
+    /// the restored lookup reply exceeds the budget.
     pub fn join(&mut self, actor: Actor, intro: Vec<u8>, now: u64) -> Result<Outcome, ErrorCode> {
         self.live(now)?;
         if intro.len() > MAX_INTRO_BYTES {
@@ -340,22 +390,31 @@ impl Mailbox {
         if self.stage != Stage::Open {
             return Err(ErrorCode::WrongStage);
         }
-        let sizes = ReplySizes::get(ErrorCode::Capacity)?;
+        if !self.found_fits() {
+            return Err(ErrorCode::Capacity);
+        }
         let mut outcome = Outcome {
             wake: vec![self.owner],
             ..Outcome::default()
         };
         match self.admission {
             Admission::First => {
-                if sizes.admitted() > self.reply_budget {
+                if let Some(limit) = self.reply_budget.limit()
+                    && ReplySizes::get(ErrorCode::Capacity)?.admitted() > limit
+                {
                     return Err(ErrorCode::Capacity);
                 }
                 self.make_peer(actor, now);
                 outcome.index = IndexChange::Remove;
             }
             Admission::Owner => {
-                if self.waiting.len() >= usize::from(self.candidates)
-                    || sizes.with_waiting(&self.waiting, intro.len()) > self.reply_budget
+                if self.waiting.len() >= usize::from(self.candidates) {
+                    return Err(ErrorCode::Capacity);
+                }
+                if let Some(limit) = self.reply_budget.limit()
+                    && ReplySizes::get(ErrorCode::Capacity)?
+                        .with_waiting(&self.waiting, intro.len())
+                        > limit
                 {
                     return Err(ErrorCode::Capacity);
                 }
@@ -494,11 +553,21 @@ impl Mailbox {
             Role::Peer | Role::Candidate => (&mut self.to_owner, self.owner),
         };
         let seq = queue.next_seq;
+        if queue.messages.len() >= MAX_UNACKED_MESSAGES {
+            return Err(ErrorCode::QueueFull);
+        }
         // Admitted mailboxes have a peer and no waiting candidates.
-        let sizes = ReplySizes::get(ErrorCode::QueueFull)?;
-        if queue.messages.len() >= MAX_UNACKED_MESSAGES
-            || sizes.with_message(queue.messages.iter(), seq, data.len()) > self.reply_budget
-        {
+        let exceeds_budget = match self.reply_budget.limit() {
+            Some(limit) => {
+                ReplySizes::get(ErrorCode::QueueFull)?.with_message(
+                    queue.messages.iter(),
+                    seq,
+                    data.len(),
+                ) > limit
+            }
+            None => queue.bytes + data.len() > MAX_UNACKED_BYTES,
+        };
+        if exceeds_budget {
             return Err(ErrorCode::QueueFull);
         }
         queue.next_seq += 1;
@@ -524,37 +593,13 @@ impl Mailbox {
     ///
     /// # Errors
     ///
-    /// [`ErrorCode::UnknownMailbox`] once removal is due, [`ErrorCode::NotPermitted`]
-    /// unless `by` is the owner, a candidate or the peer, [`ErrorCode::InvalidMessage`]
-    /// when `after` acknowledges a sequence number never assigned.
+    /// [`ErrorCode::UnknownMailbox`] once removal is due or the restored reply still
+    /// exceeds the budget after the proposed acknowledgement. This refusal is immediate,
+    /// including for long polls, and leaves the mailbox unchanged.
+    /// [`ErrorCode::NotPermitted`] unless `by` is the owner, a candidate or the peer,
+    /// [`ErrorCode::InvalidMessage`] when `after` acknowledges a sequence number never assigned.
     pub fn recv(&mut self, by: &Actor, after: u64, now: u64) -> Result<MailboxView, ErrorCode> {
-        self.live(now)?;
-        let role = self.role(by).ok_or(ErrorCode::NotPermitted)?;
-        let queue = match role {
-            Role::Owner => &mut self.to_owner,
-            Role::Peer => &mut self.to_peer,
-            Role::Candidate => {
-                return Ok(MailboxView {
-                    stage: self.stage,
-                    waiting: Vec::new(),
-                    peer: self.peer,
-                    messages: Vec::new(),
-                });
-            }
-        };
-        if after >= queue.next_seq {
-            return Err(ErrorCode::InvalidMessage);
-        }
-        queue.acknowledge(after);
-        let messages = queue.messages.iter().cloned().collect();
-        let drained = queue.messages.is_empty();
-        if let Some(closing) = self.closing.as_mut()
-            && closing.by != role
-            && drained
-        {
-            closing.drained = true;
-        }
-        self.touch(role, now);
+        let role = self.receive(by, after, now)?;
         Ok(MailboxView {
             stage: self.stage,
             waiting: if role == Role::Owner {
@@ -563,8 +608,40 @@ impl Mailbox {
                 Vec::new()
             },
             peer: self.peer,
-            messages,
+            messages: self
+                .incoming(role)
+                .into_iter()
+                .flat_map(|queue| queue.messages.iter().cloned())
+                .collect(),
         })
+    }
+
+    fn receive(&mut self, by: &Actor, after: u64, now: u64) -> Result<Role, ErrorCode> {
+        self.live(now)?;
+        let role = self.role(by).ok_or(ErrorCode::NotPermitted)?;
+        if self
+            .incoming(role)
+            .is_some_and(|queue| after >= queue.next_seq)
+        {
+            return Err(ErrorCode::InvalidMessage);
+        }
+        if !self.recv_view_fits(role, after) {
+            return Err(ErrorCode::UnknownMailbox);
+        }
+        let queue = match role {
+            Role::Owner => &mut self.to_owner,
+            Role::Peer => &mut self.to_peer,
+            Role::Candidate => return Ok(role),
+        };
+        queue.acknowledge(after);
+        if let Some(closing) = self.closing.as_mut()
+            && closing.by != role
+            && queue.messages.is_empty()
+        {
+            closing.drained = true;
+        }
+        self.touch(role, now);
+        Ok(role)
     }
 
     /// `close {id}` (rendezvous §5.3).
@@ -617,6 +694,40 @@ impl Mailbox {
         }
     }
 
+    fn incoming(&self, role: Role) -> Option<&Queue> {
+        match role {
+            Role::Owner => Some(&self.to_owner),
+            Role::Peer => Some(&self.to_peer),
+            Role::Candidate => None,
+        }
+    }
+
+    fn found_fits(&self) -> bool {
+        let ReplyBudget::Restored(limit) = self.reply_budget else {
+            return true;
+        };
+        ReplySizes::get(ErrorCode::Capacity)
+            .is_ok_and(|sizes| sizes.found(&self.kind, self.expires, self.intro.len()) <= limit)
+    }
+
+    fn recv_view_fits(&self, role: Role, after: u64) -> bool {
+        let ReplyBudget::Restored(limit) = self.reply_budget else {
+            return true;
+        };
+        let waiting = if role == Role::Owner {
+            &self.waiting[..]
+        } else {
+            &[]
+        };
+        let messages = self
+            .incoming(role)
+            .into_iter()
+            .flat_map(|queue| queue.messages.iter())
+            .filter(|item| item.seq > after);
+        ReplySizes::get(ErrorCode::UnknownMailbox)
+            .is_ok_and(|sizes| sizes.mailbox(self.stage, waiting, messages) <= limit)
+    }
+
     fn live(&self, now: u64) -> Result<(), ErrorCode> {
         if self.removal_due(now) {
             Err(ErrorCode::UnknownMailbox)
@@ -666,6 +777,97 @@ impl Mailbox {
 
     fn is_waiting(&self, actor: &Actor) -> bool {
         self.waiting_index(actor).is_some()
+    }
+}
+
+/// Reconstructs one mailbox from its original, committed v1 inputs.
+///
+/// Replay enforces historical field, phase, cursor, lifetime and queue rules.
+/// Only [`Self::finish`] exposes the mailbox, with a live reply budget.
+#[derive(Debug)]
+pub struct MailboxReplay {
+    mailbox: Mailbox,
+    last_at: u64,
+    removed: bool,
+}
+
+impl MailboxReplay {
+    /// Starts replay with the original open input, allocation and timestamp.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorCode::InvalidMessage`] if the original open fields are invalid.
+    pub fn open(
+        owner: Actor,
+        request: &OpenRequest,
+        id: MailboxId,
+        digits: Digits,
+        now: u64,
+    ) -> Result<Self, ErrorCode> {
+        Ok(Self {
+            mailbox: Mailbox::open_with_policy(
+                owner,
+                request,
+                id,
+                digits,
+                now,
+                ReplyBudget::Replay,
+            )?,
+            last_at: now,
+            removed: false,
+        })
+    }
+
+    /// Applies a subsequent committed mailbox operation at its original timestamp.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorCode::InvalidMessage`] for a different id, decreasing timestamp,
+    /// unsupported request or invalid field. Other errors follow the historical
+    /// transition rules, including [`ErrorCode::UnknownMailbox`] after removal.
+    pub fn apply(
+        &mut self,
+        actor: Actor,
+        request: Request,
+        now: u64,
+    ) -> Result<Outcome, ErrorCode> {
+        if now < self.last_at {
+            return Err(ErrorCode::InvalidMessage);
+        }
+        if self.removed {
+            return Err(ErrorCode::UnknownMailbox);
+        }
+        let id = self.mailbox.id;
+        let outcome = match request {
+            Request::Join(value) if value.id == id => self.mailbox.join(actor, value.intro, now)?,
+            Request::Admit(value) if value.id == id => {
+                self.mailbox.admit(&actor, &value.actor, now)?
+            }
+            Request::Reject(value) if value.id == id => {
+                self.mailbox.reject(&actor, &value.actor, now)?
+            }
+            Request::Send(value) if value.id == id => self.mailbox.send(&actor, value.data, now)?.1,
+            Request::Recv(value) if value.id == id && value.wait_ms <= MAX_WAIT_MS => {
+                self.mailbox.receive(&actor, value.after, now)?;
+                Outcome::default()
+            }
+            Request::Close(value) if value.id == id => self.mailbox.close(&actor, now)?,
+            _ => return Err(ErrorCode::InvalidMessage),
+        };
+        self.last_at = now;
+        self.removed = outcome.remove || self.mailbox.removal_due(now);
+        Ok(outcome)
+    }
+
+    /// Binds the restored mailbox to a live reply budget capped at the v1 limit.
+    ///
+    /// Returns `None` if the history ends in removal. Use [`Mailbox::removal_due`]
+    /// with the restart time to identify any other mailbox due for the normal sweep.
+    #[must_use]
+    pub fn finish(self, reply_budget: usize) -> Option<Mailbox> {
+        let mut mailbox = self.mailbox;
+        mailbox.reply_budget = ReplyBudget::Restored(reply_budget.min(MAX_MESSAGE_BYTES));
+        (!self.removed).then_some(mailbox)
     }
 }
 
