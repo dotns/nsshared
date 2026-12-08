@@ -82,13 +82,21 @@ as acknowledgements or participant changes reduce those views.
   mailbox also refuses joins with `capacity` while its lookup view is oversized.
 - An oversized lookup view is absent from `lookup_view`. For a receive, the
   mailbox sizes the complete view after the proposed `after` acknowledgement.
-  If it still exceeds the bound, the broker returns `unknown_mailbox`
-  immediately, including for a long poll. This refusal leaves the queue and
-  activity timestamp unchanged. A valid cursor that brings the view within
-  budget commits normally and returns the complete remaining view.
+  An already-known valid cursor that brings the view within budget commits
+  normally and returns the complete remaining view. If the recipient's known
+  cursor leaves the view over budget, the broker immediately returns a
+  terminal `unknown_mailbox`, including for a long poll. The refusal carries
+  no messages or sequence numbers and preserves the queue, acknowledgement
+  state, and activity timestamp. Retrying with the same cursor cannot drain
+  the queue. The NS mailbox client clears its saved cursor and returns the
+  error without retrying. The confirm exchange reports expiration.
 - Replay preserves absolute expiry, inactivity timestamps, closing grace,
-  sequence counters, and cumulative limits. The broker uses `removal_due`
-  and its ordinary sweep even for a restored mailbox with hidden views.
+  sequence counters, and cumulative limits. Undelivered messages can remain
+  inaccessible until ordinary removal discards them. The mailbox is due for
+  removal at its original expiry, at most 900 seconds after open, or earlier
+  after 180 seconds of owner or admitted-peer inactivity or 30 seconds in
+  closing. The broker sweeps due mailboxes every 10 seconds, so retained data
+  is discarded by the next scheduled sweep after removal becomes due.
 
 ## Decisions
 
@@ -212,6 +220,7 @@ Decisions of the module tasks (R2-R5) and of the NodeRecord validity task (S1):
 | ns/rendezvous.md §6 (164-166) | Lookup, open and per-connection request rates | `crates/nsshared-rendezvous/src/limits.rs::LOOKUPS_PER_IP_PER_MINUTE`, `crates/nsshared-rendezvous/src/limits.rs::LOOKUPS_PER_SECOND`, `crates/nsshared-rendezvous/src/limits.rs::OPENS_PER_IP_PER_MINUTE`, `crates/nsshared-rendezvous/src/limits.rs::OPENS_PER_SECOND`, `crates/nsshared-rendezvous/src/limits.rs::REQUESTS_PER_CONNECTION_PER_SECOND` | none | constants implemented (no direct test); enforcement: out of scope: nsgw relay |
 | ns/rendezvous.md §6 (168) | Every limit is a relay configuration item; the table gives production defaults | `crates/nsshared-rendezvous/src/limits.rs` (module docs) | none | defaults implemented; configuration: out of scope: nsgw relay |
 | ns/rendezvous.md §7 (172) | Exactly 15 error codes | `crates/nsshared-rendezvous/src/error.rs::ErrorCode` (`ALL`, `as_str`, `FromStr`), `crates/nsshared-rendezvous/src/error.rs::UnknownErrorCode` | `crates/nsshared-rendezvous/tests/rendezvous/error.rs::exactly_the_fifteen_codes` | implemented |
+| V1 durable replay | `unknown_mailbox` covers an absent or expired mailbox and is the terminal receive refusal when a restored view still exceeds budget after the recipient's known acknowledgement. The refusal leaves the stored state intact. | `crates/nsshared-rendezvous/src/error.rs::ErrorCode`, `crates/nsshared-rendezvous/src/phase.rs::Mailbox::recv` | `crates/nsshared-rendezvous/tests/rendezvous/legacy_replay.rs::legacy_oversize_stays_hidden_until_sweep`, `crates/nsshared-rendezvous/tests/rendezvous/legacy_replay.rs::legacy_oversized_history_keeps_the_other_direction_usable` | implemented |
 | ns/rendezvous.md §7 (174) | Errors never carry digits, payloads or untrusted input; only transport failures and `unavailable` move to the next region member | `crates/nsshared-rendezvous/src/error.rs::ErrorCode` (a code is the whole error), `crates/nsshared-rendezvous/src/error.rs::ErrorCode::retry_on_next_member` | `crates/nsshared-rendezvous/tests/rendezvous/error.rs::only_unavailable_moves_to_the_next_member` | implemented; retrying: out of scope: nsplane client |
 | ns/rendezvous.md §9 (182-191) | Pairing on the mailbox: `open {admission: owner, candidates: 4, intro: Invite}`, `join {intro: Join}`, ACCEPT and COMPLETE through `send` | none | none | out of scope: ns (moved 2026-10-03; last in tag `v0.1.0`) |
 | ns/rendezvous.md §9 (182-191) | v1 `Hello`, `SealedToken` and pairing tokens removed | none | none | out of scope: ns (moved 2026-10-03; last in tag `v0.1.0`) |
