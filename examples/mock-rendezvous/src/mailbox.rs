@@ -11,24 +11,11 @@
 
 use crate::config::Limits;
 use nsshared_rendezvous::{
-    error::ErrorCode,
-    limits::DIGITS_LEN,
-    limits::MAILBOX_ID_BYTES,
-    message::Digits,
-    message::Found,
-    message::MailboxId,
-    message::MailboxView,
-    message::OpenRequest,
-    message::Opened,
-    message::Sent,
-    phase::Actor,
-    phase::IndexChange,
-    phase::Mailbox,
-    phase::Outcome,
-    phase::check_actor_mailboxes_within,
-    phase::check_queued_bytes_within,
+    error::ErrorCode, limits::DIGITS_LEN, limits::MAILBOX_ID_BYTES, message::Digits,
+    message::Found, message::MailboxId, message::MailboxView, message::OpenRequest,
+    message::Opened, message::Sent, phase::Actor, phase::IndexChange, phase::Mailbox,
+    phase::Outcome, phase::check_actor_mailboxes_within, phase::check_queued_bytes_within,
     phase::check_stored_mailboxes_within,
-    transport::{Response, encode_response},
 };
 use rand_core::TryCryptoRng;
 use std::collections::{HashMap, HashSet};
@@ -131,17 +118,19 @@ impl MailboxBroker {
             self.limits.mailboxes_per_actor,
         )?;
         let (id, digits) = self.allocate(rng)?;
-        let mailbox = Mailbox::open(owner, request, id, digits.clone(), now)?;
+        let mailbox = Mailbox::open_with_reply_budget(
+            owner,
+            request,
+            id,
+            digits.clone(),
+            now,
+            self.limits.message_bytes,
+        )?;
         let opened = Opened {
             id,
             digits: digits.clone(),
             expires: mailbox.expires(),
         };
-        let found = mailbox.lookup_view(now).ok_or(ErrorCode::InvalidMessage)?;
-        let encoded = encode_response(&Response::Found(found)).map_err(|_| ErrorCode::Capacity)?;
-        if encoded.len() > self.limits.message_bytes {
-            return Err(ErrorCode::Capacity);
-        }
         self.reserved.insert(digits.clone());
         self.index.insert(digits, id);
         *self.actors.entry(owner).or_default() += 1;
@@ -184,13 +173,8 @@ impl MailboxBroker {
                 self.limits.mailboxes_per_actor,
             )?;
         }
-        let limit = self.limits.message_bytes;
         self.apply(id, now, |mailbox| {
-            let mut next = mailbox.clone();
-            let outcome = next.join(actor, intro, now)?;
-            check_changed_views(&next, &outcome, now, limit, ErrorCode::Capacity)?;
-            *mailbox = next;
-            Ok(((), outcome))
+            mailbox.join(actor, intro, now).map(|outcome| ((), outcome))
         })
     }
 
@@ -245,14 +229,7 @@ impl MailboxBroker {
             return Err(ErrorCode::UnknownMailbox);
         }
         check_queued_bytes_within(self.queued_bytes, data.len(), self.limits.queued_bytes)?;
-        let limit = self.limits.message_bytes;
-        self.apply(id, now, |mailbox| {
-            let mut next = mailbox.clone();
-            let (sent, outcome) = next.send(by, data, now)?;
-            check_changed_views(&next, &outcome, now, limit, ErrorCode::QueueFull)?;
-            *mailbox = next;
-            Ok((sent, outcome))
-        })
+        self.apply(id, now, |mailbox| mailbox.send(by, data, now))
     }
 
     /// `recv {id, after}` by `by`, without waiting: acknowledges per `after` and returns
@@ -402,23 +379,6 @@ impl MailboxBroker {
         }
         entry.signal();
     }
-}
-
-fn check_changed_views(
-    mailbox: &Mailbox,
-    outcome: &Outcome,
-    now: u64,
-    limit: usize,
-    capacity: ErrorCode,
-) -> Result<(), ErrorCode> {
-    for actor in &outcome.wake {
-        let response = Response::Mailbox(mailbox.clone().recv(actor, 0, now)?);
-        let encoded = encode_response(&response).map_err(|_| capacity)?;
-        if encoded.len() > limit {
-            return Err(capacity);
-        }
-    }
-    Ok(())
 }
 
 /// The actors holding a live place in the mailbox: owner, waiting candidates and peer.
@@ -975,6 +935,43 @@ mod tests {
                 }
             );
         }
+    }
+
+    #[test]
+    fn configured_send_boundary_preserves_the_queue_on_refusal() {
+        use nsshared_rendezvous::{
+            message::{MailboxMessage, MailboxView, Stage},
+            transport::{Response, encode_response},
+        };
+
+        let expected = MailboxView {
+            stage: Stage::Admitted,
+            waiting: Vec::new(),
+            peer: Some(ALICE),
+            messages: vec![MailboxMessage {
+                seq: 1,
+                data: vec![7; 96],
+            }],
+        };
+        let cap = encode_response(&Response::Mailbox(expected.clone()))
+            .unwrap()
+            .len();
+        let mut broker = MailboxBroker::new(Limits {
+            message_bytes: cap,
+            ..Limits::default()
+        });
+        let mut rng = TestRng::new(&[]);
+        let (id, _) = open(&mut broker, &mut rng, Admission::First);
+        broker.join(ALICE, &id, Vec::new(), NOW).unwrap();
+        let watch = broker.subscribe(&id).unwrap();
+        assert_eq!(
+            broker.send(&OWNER, &id, vec![7; 97], NOW),
+            Err(ErrorCode::QueueFull)
+        );
+        assert_eq!(broker.queued_bytes(), 0);
+        assert!(!watch.has_changed().unwrap());
+        assert_eq!(broker.send(&OWNER, &id, vec![7; 96], NOW).unwrap().seq, 1);
+        assert_eq!(broker.recv(&ALICE, &id, 0, NOW).unwrap(), expected);
     }
 
     #[test]

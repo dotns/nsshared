@@ -7,9 +7,9 @@ use nsshared_rendezvous::{
     limits::MAX_DATA_BYTES, limits::MAX_INTRO_BYTES, limits::MAX_MAILBOX_BYTES,
     limits::MAX_MAILBOX_MESSAGES, limits::MAX_MAILBOXES, limits::MAX_MAILBOXES_PER_ACTOR,
     limits::MAX_PENDING_RECV, limits::MAX_QUEUED_BYTES, limits::MAX_REJECTED_ACTORS,
-    limits::MAX_UNACKED_BYTES, limits::MAX_UNACKED_MESSAGES, message::Admission, message::Digits,
-    message::Kind, message::MailboxId, message::OpenRequest, message::Stage, phase::Actor,
-    phase::IndexChange, phase::Mailbox, phase::Outcome, phase::check_actor_mailboxes,
+    limits::MAX_UNACKED_MESSAGES, message::Admission, message::Digits, message::Kind,
+    message::MailboxId, message::OpenRequest, message::Stage, phase::Actor, phase::IndexChange,
+    phase::Mailbox, phase::Outcome, phase::check_actor_mailboxes,
     phase::check_actor_mailboxes_within, phase::check_pending_recv,
     phase::check_pending_recv_within, phase::check_queued_bytes, phase::check_queued_bytes_within,
     phase::check_stored_mailboxes, phase::check_stored_mailboxes_within,
@@ -392,34 +392,13 @@ fn outcome_wake(actor: Actor) -> Outcome {
 fn unacknowledged_message_limit_per_direction() {
     let mut mailbox = admitted();
     for _ in 0..MAX_UNACKED_MESSAGES {
-        mailbox.send(&OWNER, vec![1], NOW).unwrap();
+        mailbox.send(&OWNER, vec![], NOW).unwrap();
     }
-    assert_eq!(
-        mailbox.send(&OWNER, vec![1], NOW),
-        Err(ErrorCode::QueueFull)
-    );
+    assert_eq!(mailbox.send(&OWNER, vec![], NOW), Err(ErrorCode::QueueFull));
     mailbox.send(&ALICE, vec![1], NOW).unwrap();
     mailbox.recv(&ALICE, 1, NOW).unwrap();
     let (sent, _) = mailbox.send(&OWNER, vec![1], NOW).unwrap();
     assert_eq!(sent.seq, 17);
-}
-
-#[test]
-fn unacknowledged_byte_limit_per_direction() {
-    let mut mailbox = admitted();
-    for _ in 0..MAX_UNACKED_BYTES / MAX_DATA_BYTES {
-        mailbox.send(&ALICE, vec![0; MAX_DATA_BYTES], NOW).unwrap();
-    }
-    assert_eq!(mailbox.queued_bytes(), MAX_UNACKED_BYTES);
-    assert_eq!(
-        mailbox.send(&ALICE, vec![0], NOW),
-        Err(ErrorCode::QueueFull)
-    );
-    mailbox.send(&ALICE, vec![], NOW).unwrap();
-    mailbox.send(&OWNER, vec![0; MAX_DATA_BYTES], NOW).unwrap();
-    mailbox.recv(&OWNER, 1, NOW).unwrap();
-    assert_eq!(mailbox.queued_bytes(), MAX_UNACKED_BYTES);
-    mailbox.send(&ALICE, vec![0; MAX_DATA_BYTES], NOW).unwrap();
 }
 
 #[test]
@@ -793,4 +772,42 @@ fn digits_key_a_lookup_index_by_value() {
     index.insert(Digits::parse("00000001").unwrap(), ID);
     assert_eq!(index.get(&Digits::parse("00000001").unwrap()), Some(&ID));
     assert_eq!(index.get(&Digits::parse("00000002").unwrap()), None);
+}
+
+#[test]
+fn reply_budget_rejects_an_oversize_recv_queue() {
+    use nsshared_rendezvous::transport::{Response, encode_response};
+
+    let mut mailbox = admitted();
+    mailbox.send(&OWNER, vec![0; MAX_DATA_BYTES], NOW).unwrap();
+    let second = mailbox.send(&OWNER, vec![0; MAX_DATA_BYTES], NOW);
+    let view = mailbox.recv(&ALICE, 0, NOW).unwrap();
+    let bytes = serde_json::to_vec(&serde_json::json!({"result": "mailbox", "value": &view}))
+        .unwrap()
+        .len();
+    assert!(
+        encode_response(&Response::Mailbox(view)).is_ok(),
+        "recv view was {bytes} bytes, over the 16384-byte cap"
+    );
+    assert_eq!(second, Err(ErrorCode::QueueFull));
+}
+
+#[test]
+fn reply_budget_rejects_an_oversize_waiting_view() {
+    use nsshared_rendezvous::transport::{Response, encode_response};
+
+    let mut mailbox = open(Admission::Owner, 4);
+    for joiner in [ALICE, BOB] {
+        mailbox.join(joiner, vec![0; MAX_INTRO_BYTES], NOW).unwrap();
+    }
+    let third = mailbox.join(CAROL, vec![0; MAX_INTRO_BYTES], NOW);
+    let view = mailbox.recv(&OWNER, 0, NOW).unwrap();
+    let bytes = serde_json::to_vec(&serde_json::json!({"result": "mailbox", "value": &view}))
+        .unwrap()
+        .len();
+    assert!(
+        encode_response(&Response::Mailbox(view)).is_ok(),
+        "owner view was {bytes} bytes, over the 16384-byte cap"
+    );
+    assert_eq!(third, Err(ErrorCode::Capacity));
 }

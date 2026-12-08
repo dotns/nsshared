@@ -11,4 +11,5 @@ mod registry;
 mod registry_rules;
 mod registry_state;
 mod registry_state_rules;
+mod reply_budget;
 mod transport;

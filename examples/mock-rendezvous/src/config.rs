@@ -7,7 +7,7 @@
 //! The broker owns, and enforces at the configured value: stored mailboxes, mailboxes
 //! per actor, global queued bytes, pending `recv`, message bytes, every rate limit and
 //! registry records. The per-mailbox limits (candidates, rejected actors, peer rejects,
-//! `intro` / `data` bytes, unacknowledged messages and bytes per direction, cumulative
+//! `intro` / `data` bytes, unacknowledged messages per direction, cumulative
 //! messages and bytes per mailbox) are fixed by the `nsshared_rendezvous::phase` rules
 //! and the message decoders: those fields only report the library values, and changing
 //! them has no effect.
@@ -37,7 +37,7 @@ pub struct Limits {
     pub data_bytes: usize,
     /// Unacknowledged messages per direction; fixed by the library (rendezvous §6).
     pub unacked_messages: usize,
-    /// Unacknowledged bytes per direction; fixed by the library (rendezvous §6).
+    /// Legacy raw-byte limit, retained for configuration compatibility.
     pub unacked_bytes: usize,
     /// Cumulative messages per mailbox; fixed by the library (rendezvous §6).
     pub mailbox_messages: usize,
@@ -49,7 +49,7 @@ pub struct Limits {
     pub pending_recv_per_connection: usize,
     /// Pending `recv` across all connections (rendezvous §6).
     pub pending_recv: usize,
-    /// JSON message bytes, checked before parsing (rendezvous §3, §6).
+    /// Encoded mailbox and lookup reply budget, capped at the v1 transport limit.
     pub message_bytes: usize,
     /// `lookup` per source IP per minute (rendezvous §6).
     pub lookups_per_ip_per_minute: u32,

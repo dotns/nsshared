@@ -298,3 +298,5 @@ Each task is a single line linking to its detail file. All detailed information 
 - [x] [**20261206-1653-relay-liveness-kinds Define authenticated relay liveness kinds**](20261206-1653-relay-liveness-kinds.md) `P1`
 
 - [x] [**Isolate history replay issuer validation**](20261207-0223-history-replay-issuer.md) `P3`
+
+- [x] [**Rendezvous reply budget admission**](20261208-1416-rendezvous-reply-budget.md)
