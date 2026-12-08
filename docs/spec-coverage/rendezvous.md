@@ -59,6 +59,45 @@ Here `E(n) = ceil(4n/3)` is the unpadded base64url length of `n` bytes.
 
 For `k` queued messages, the admitted view costs `129 + sum(18 + decimal_digits(seq) + E(data_len)) + max(k−1,0)` bytes. Use shared envelope/item sizing constants. The default derived raw ceiling is **12,162 B**, from `floor(3 × (16384−129−39)/4)` for two or more items, with a single item separately capped at 8192. The exact formula governs admission. For example, 8190 B and 3972 B at seq 1–2 fill the reply exactly. Open owner views use `84 + sum(66 + E(intro_len)) + max(k−1,0)` for `k` waiting candidates. Waiting lists and queues occupy different stages.
 
+## Durable mailbox replay
+
+Start `phase::MailboxReplay` with the original open request, allocated ID and
+digits, owner, and Unix timestamp. Apply each subsequent committed mailbox
+request in order with its original actor and timestamp. The replay state uses
+the original v1 limits, including 16 unacknowledged messages and 65,536 raw
+unacknowledged bytes per direction. Historical receives apply their cursor
+and lifetime effects without constructing a reply. The broker owns record and
+allocation validation, history bounds, storage, and global limits.
+
+Call `finish` with the broker's live reply budget, capped at 16,384 bytes.
+A terminal history yields no mailbox. An intermediate or final oversized view
+does not fail replay. `Mailbox::is_legacy_oversized` reports whether any current
+owner, peer, candidate, or lookup view exceeds the bound. The status can clear
+as acknowledgements or participant changes reduce those views.
+
+- A live send applies `queue_full` to growth that would leave its recipient
+  view over budget. The opposite direction can still send and receive within
+  its own budget. An open whose lookup view would exceed the budget, or a
+  join whose owner view would exceed it, returns `capacity`. A restored open
+  mailbox also refuses joins with `capacity` while its lookup view is oversized.
+- An oversized lookup view is absent from `lookup_view`. For a receive, the
+  mailbox sizes the complete view after the proposed `after` acknowledgement.
+  An already-known valid cursor that brings the view within budget commits
+  normally and returns the complete remaining view. If the recipient's known
+  cursor leaves the view over budget, the broker immediately returns a
+  terminal `unknown_mailbox`, including for a long poll. The refusal carries
+  no messages or sequence numbers and preserves the queue, acknowledgement
+  state, and activity timestamp. Retrying with the same cursor cannot drain
+  the queue. The NS mailbox client clears its saved cursor and returns the
+  error without retrying. The confirm exchange reports expiration.
+- Replay preserves absolute expiry, inactivity timestamps, closing grace,
+  sequence counters, and cumulative limits. Undelivered messages can remain
+  inaccessible until ordinary removal discards them. The mailbox is due for
+  removal at its original expiry, at most 900 seconds after open, or earlier
+  after 180 seconds of owner or admitted-peer inactivity or 30 seconds in
+  closing. The broker sweeps due mailboxes every 10 seconds, so retained data
+  is discarded by the next scheduled sweep after removal becomes due.
+
 ## Decisions
 
 Transport decisions fixed for the crate scaffold (D1-D10), recorded in the
@@ -181,6 +220,7 @@ Decisions of the module tasks (R2-R5) and of the NodeRecord validity task (S1):
 | ns/rendezvous.md §6 (164-166) | Lookup, open and per-connection request rates | `crates/nsshared-rendezvous/src/limits.rs::LOOKUPS_PER_IP_PER_MINUTE`, `crates/nsshared-rendezvous/src/limits.rs::LOOKUPS_PER_SECOND`, `crates/nsshared-rendezvous/src/limits.rs::OPENS_PER_IP_PER_MINUTE`, `crates/nsshared-rendezvous/src/limits.rs::OPENS_PER_SECOND`, `crates/nsshared-rendezvous/src/limits.rs::REQUESTS_PER_CONNECTION_PER_SECOND` | none | constants implemented (no direct test); enforcement: out of scope: nsgw relay |
 | ns/rendezvous.md §6 (168) | Every limit is a relay configuration item; the table gives production defaults | `crates/nsshared-rendezvous/src/limits.rs` (module docs) | none | defaults implemented; configuration: out of scope: nsgw relay |
 | ns/rendezvous.md §7 (172) | Exactly 15 error codes | `crates/nsshared-rendezvous/src/error.rs::ErrorCode` (`ALL`, `as_str`, `FromStr`), `crates/nsshared-rendezvous/src/error.rs::UnknownErrorCode` | `crates/nsshared-rendezvous/tests/rendezvous/error.rs::exactly_the_fifteen_codes` | implemented |
+| V1 durable replay | `unknown_mailbox` covers an absent or expired mailbox and is the terminal receive refusal when a restored view still exceeds budget after the recipient's known acknowledgement. The refusal leaves the stored state intact. | `crates/nsshared-rendezvous/src/error.rs::ErrorCode`, `crates/nsshared-rendezvous/src/phase.rs::Mailbox::recv` | `crates/nsshared-rendezvous/tests/rendezvous/legacy_replay.rs::legacy_oversize_stays_hidden_until_sweep`, `crates/nsshared-rendezvous/tests/rendezvous/legacy_replay.rs::legacy_oversized_history_keeps_the_other_direction_usable` | implemented |
 | ns/rendezvous.md §7 (174) | Errors never carry digits, payloads or untrusted input; only transport failures and `unavailable` move to the next region member | `crates/nsshared-rendezvous/src/error.rs::ErrorCode` (a code is the whole error), `crates/nsshared-rendezvous/src/error.rs::ErrorCode::retry_on_next_member` | `crates/nsshared-rendezvous/tests/rendezvous/error.rs::only_unavailable_moves_to_the_next_member` | implemented; retrying: out of scope: nsplane client |
 | ns/rendezvous.md §9 (182-191) | Pairing on the mailbox: `open {admission: owner, candidates: 4, intro: Invite}`, `join {intro: Join}`, ACCEPT and COMPLETE through `send` | none | none | out of scope: ns (moved 2026-10-03; last in tag `v0.1.0`) |
 | ns/rendezvous.md §9 (182-191) | v1 `Hello`, `SealedToken` and pairing tokens removed | none | none | out of scope: ns (moved 2026-10-03; last in tag `v0.1.0`) |

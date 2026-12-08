@@ -41,7 +41,7 @@ pub const MAX_PEER_REJECTS: u8 = 3;
 pub const MAX_UNACKED_MESSAGES: usize = 16;
 /// Legacy raw unacknowledged-byte limit per direction.
 ///
-/// Mailbox admission uses the encoded reply budget (rendezvous §6).
+/// Historical replay uses this limit. Live admission uses the encoded reply budget (rendezvous §6).
 pub const MAX_UNACKED_BYTES: usize = 64 * 1024;
 /// Cumulative messages per mailbox (rendezvous §6).
 pub const MAX_MAILBOX_MESSAGES: usize = 256;

@@ -300,3 +300,5 @@ Each task is a single line linking to its detail file. All detailed information 
 - [x] [**Isolate history replay issuer validation**](20261207-0223-history-replay-issuer.md) `P3`
 
 - [x] [**Rendezvous reply budget admission**](20261208-1416-rendezvous-reply-budget.md)
+
+- [x] [**Rendezvous legacy replay**](20261208-1501-rendezvous-legacy-replay.md)
