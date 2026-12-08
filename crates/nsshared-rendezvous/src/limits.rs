@@ -39,7 +39,9 @@ pub const MAX_REJECTED_ACTORS: usize = 16;
 pub const MAX_PEER_REJECTS: u8 = 3;
 /// Unacknowledged messages per direction (rendezvous §6).
 pub const MAX_UNACKED_MESSAGES: usize = 16;
-/// Unacknowledged message bytes per direction (rendezvous §6).
+/// Legacy raw unacknowledged-byte limit per direction.
+///
+/// Mailbox admission uses the encoded reply budget (rendezvous §6).
 pub const MAX_UNACKED_BYTES: usize = 64 * 1024;
 /// Cumulative messages per mailbox (rendezvous §6).
 pub const MAX_MAILBOX_MESSAGES: usize = 256;

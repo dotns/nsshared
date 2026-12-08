@@ -27,6 +27,8 @@ use serde::{
 use serde_json::value::RawValue;
 use thiserror::Error;
 
+pub(crate) mod reply_size;
+
 /// WebSocket URL path, `wss://{authority}/rendezvous/v1` (rendezvous §3).
 pub const PATH: &str = "/rendezvous/v1";
 /// WebSocket subprotocol (rendezvous §3).
