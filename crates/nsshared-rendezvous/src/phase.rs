@@ -10,14 +10,15 @@ use crate::{
     limits::{
         CLOSING_GRACE_SECONDS, INACTIVITY_SECONDS, MAX_CANDIDATES, MAX_DATA_BYTES, MAX_INTRO_BYTES,
         MAX_MAILBOX_BYTES, MAX_MAILBOX_MESSAGES, MAX_MAILBOXES, MAX_MAILBOXES_PER_ACTOR,
-        MAX_PEER_REJECTS, MAX_PENDING_RECV, MAX_PENDING_RECV_PER_CONNECTION, MAX_QUEUED_BYTES,
-        MAX_REJECTED_ACTORS, MAX_TTL_SECONDS, MAX_UNACKED_BYTES, MAX_UNACKED_MESSAGES,
+        MAX_MESSAGE_BYTES, MAX_PEER_REJECTS, MAX_PENDING_RECV, MAX_PENDING_RECV_PER_CONNECTION,
+        MAX_QUEUED_BYTES, MAX_REJECTED_ACTORS, MAX_TTL_SECONDS, MAX_UNACKED_MESSAGES,
         MIN_CANDIDATES, MIN_TTL_SECONDS,
     },
     message::{
         Admission, Digits, Found, Kind, MailboxId, MailboxMessage, MailboxView, OpenRequest, Sent,
         Stage, Waiting,
     },
+    transport::reply_size::ReplySizes,
 };
 use std::collections::VecDeque;
 
@@ -106,6 +107,7 @@ pub struct Mailbox {
     owner: Actor,
     admission: Admission,
     candidates: u8,
+    reply_budget: usize,
     expires: u64,
     digits: Digits,
     intro: Vec<u8>,
@@ -138,13 +140,32 @@ impl Mailbox {
     /// # Errors
     ///
     /// [`ErrorCode::InvalidMessage`] when `ttl`, `admission`/`candidates` or `intro` break
-    /// their rule.
+    /// their rule. [`ErrorCode::Capacity`] when the encoded lookup reply exceeds the budget.
     pub fn open(
         owner: Actor,
         request: &OpenRequest,
         id: MailboxId,
         digits: Digits,
         now: u64,
+    ) -> Result<Self, ErrorCode> {
+        Self::open_with_reply_budget(owner, request, id, digits, now, MAX_MESSAGE_BYTES)
+    }
+
+    /// Opens a mailbox with a broker reply budget capped at the v1 transport limit.
+    ///
+    /// The same budget applies to later joins and sends for the lifetime of the mailbox.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorCode::InvalidMessage`] for invalid open fields and
+    /// [`ErrorCode::Capacity`] when the encoded lookup reply exceeds the budget.
+    pub fn open_with_reply_budget(
+        owner: Actor,
+        request: &OpenRequest,
+        id: MailboxId,
+        digits: Digits,
+        now: u64,
+        reply_budget: usize,
     ) -> Result<Self, ErrorCode> {
         if !(MIN_TTL_SECONDS..=MAX_TTL_SECONDS).contains(&request.ttl)
             || !(MIN_CANDIDATES..=MAX_CANDIDATES).contains(&request.candidates)
@@ -156,12 +177,18 @@ impl Mailbox {
         let expires = now
             .checked_add(request.ttl)
             .ok_or(ErrorCode::InvalidMessage)?;
+        let reply_budget = reply_budget.min(MAX_MESSAGE_BYTES);
+        let sizes = ReplySizes::get(ErrorCode::Capacity)?;
+        if sizes.found(&request.kind, expires, request.intro.len()) > reply_budget {
+            return Err(ErrorCode::Capacity);
+        }
         Ok(Self {
             id,
             kind: request.kind.clone(),
             owner,
             admission: request.admission,
             candidates: request.candidates,
+            reply_budget,
             expires,
             digits,
             intro: request.intro.clone(),
@@ -298,7 +325,7 @@ impl Mailbox {
     /// for an oversize intro, [`ErrorCode::NotPermitted`] for the owner or a rejected
     /// actor, [`ErrorCode::Conflict`] for a waiting candidate or the peer,
     /// [`ErrorCode::WrongStage`] outside `open`, [`ErrorCode::Capacity`] when the
-    /// waiting list is full.
+    /// waiting list is full or the changed owner view exceeds the reply budget.
     pub fn join(&mut self, actor: Actor, intro: Vec<u8>, now: u64) -> Result<Outcome, ErrorCode> {
         self.live(now)?;
         if intro.len() > MAX_INTRO_BYTES {
@@ -313,17 +340,23 @@ impl Mailbox {
         if self.stage != Stage::Open {
             return Err(ErrorCode::WrongStage);
         }
+        let sizes = ReplySizes::get(ErrorCode::Capacity)?;
         let mut outcome = Outcome {
             wake: vec![self.owner],
             ..Outcome::default()
         };
         match self.admission {
             Admission::First => {
+                if sizes.admitted() > self.reply_budget {
+                    return Err(ErrorCode::Capacity);
+                }
                 self.make_peer(actor, now);
                 outcome.index = IndexChange::Remove;
             }
             Admission::Owner => {
-                if self.waiting.len() >= usize::from(self.candidates) {
+                if self.waiting.len() >= usize::from(self.candidates)
+                    || sizes.with_waiting(&self.waiting, intro.len()) > self.reply_budget
+                {
                     return Err(ErrorCode::Capacity);
                 }
                 self.waiting.push(Waiting { actor, intro });
@@ -428,7 +461,8 @@ impl Mailbox {
     /// [`ErrorCode::UnknownMailbox`] once removal is due, [`ErrorCode::NotPermitted`]
     /// unless `by` is the owner or the peer, [`ErrorCode::WrongStage`] outside
     /// `admitted`, [`ErrorCode::InvalidMessage`] for oversize data,
-    /// [`ErrorCode::QueueFull`] at a per-direction or per-mailbox limit.
+    /// [`ErrorCode::QueueFull`] at a per-direction or per-mailbox limit, or when the
+    /// recipient view would exceed the reply budget.
     pub fn send(
         &mut self,
         by: &Actor,
@@ -459,12 +493,14 @@ impl Mailbox {
             Role::Owner => (&mut self.to_peer, peer),
             Role::Peer | Role::Candidate => (&mut self.to_owner, self.owner),
         };
+        let seq = queue.next_seq;
+        // Admitted mailboxes have a peer and no waiting candidates.
+        let sizes = ReplySizes::get(ErrorCode::QueueFull)?;
         if queue.messages.len() >= MAX_UNACKED_MESSAGES
-            || queue.bytes + data.len() > MAX_UNACKED_BYTES
+            || sizes.with_message(queue.messages.iter(), seq, data.len()) > self.reply_budget
         {
             return Err(ErrorCode::QueueFull);
         }
-        let seq = queue.next_seq;
         queue.next_seq += 1;
         queue.bytes += data.len();
         self.sent_bytes += data.len();

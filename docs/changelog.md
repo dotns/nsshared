@@ -1,3 +1,11 @@
+## 2026-12-08 [fix]
+
+Enforce the compact rendezvous v1 reply budget before accepting mailbox
+opens, joins and sends. Shared mailbox admission and the mock broker use
+exact encoded sizes for full replies, including at lower configured budgets.
+The protocol retains the complete receive view, acknowledgment cursor and
+existing error codes.
+
 ## 2026-12-06 [feature]
 
 Add authenticated NSR2 GOING_AWAY, DATA_PROBE and DATA_ECHO (types 9–11)
